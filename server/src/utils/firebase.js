@@ -38,7 +38,7 @@ try {
         }
     }
 } catch (error) {
-    logger.error('[Firebase] Error initializing Firebase Admin SDK:', error);
+    logger.error(`[Firebase] Error initializing Firebase Admin SDK: ${error.message}`, { stack: error.stack });
 }
 
 /**
@@ -50,21 +50,23 @@ try {
  * @param {string} payload.title - Notification title
  * @param {string} payload.body - Notification body
  * @param {Object} [payload.data] - Key-value pair data payload (values must be strings)
+ * @returns {Promise<{ sent: boolean, reason?: string, successCount?: number, failureCount?: number, error?: Error }>}
+ *   Never throws: push delivery is best-effort, but the outcome is reported back to the caller.
  */
 const sendPushNotification = async (tokens, { title, body, data }) => {
     if (!firebaseApp) {
         logger.warn('[Firebase] Cannot send push notification: SDK not initialized.');
-        return;
+        return { sent: false, reason: 'sdk-not-initialized' };
     }
 
     if (!Array.isArray(tokens) || tokens.length === 0) {
-        return;
+        return { sent: false, reason: 'no-tokens' };
     }
 
     // Clean tokens list
     const activeTokens = [...new Set(tokens.filter((t) => typeof t === 'string' && t.trim()))];
     if (activeTokens.length === 0) {
-        return;
+        return { sent: false, reason: 'no-tokens' };
     }
 
     // Format data payload: all values must be strings for Firebase Cloud Messaging
@@ -109,12 +111,25 @@ const sendPushNotification = async (tokens, { title, body, data }) => {
 
             if (tokensToRemove.length > 0) {
                 const { FcmToken } = require('../models');
-                await FcmToken.destroy({ where: { token: tokensToRemove } });
-                logger.info(`[Firebase] Cleaned up ${tokensToRemove.length} inactive or unregistered tokens from database.`);
+                try {
+                    await FcmToken.destroy({ where: { token: tokensToRemove } });
+                    logger.info(`[Firebase] Cleaned up ${tokensToRemove.length} inactive or unregistered tokens from database.`);
+                } catch (cleanupError) {
+                    logger.error(`[Firebase] Failed to clean up stale tokens: ${cleanupError.message}`, {
+                        stack: cleanupError.stack,
+                    });
+                }
             }
         }
+
+        return {
+            sent: true,
+            successCount: response.successCount,
+            failureCount: response.failureCount,
+        };
     } catch (error) {
-        logger.error('[Firebase] Error sending multicast message:', error);
+        logger.error(`[Firebase] Error sending multicast message: ${error.message}`, { stack: error.stack });
+        return { sent: false, reason: 'send-failed', error };
     }
 };
 

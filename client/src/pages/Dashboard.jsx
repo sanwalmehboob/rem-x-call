@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ChevronDown, Phone, Clock, Tag, User, Building2, PhoneCall, TrendingUp, TrendingDown, Search } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { api } from '../lib/api';
+import { getApiErrorMessage } from '../lib/apiError';
 import { useAuth } from '../context/AuthContext';
 import { connectSocket, disconnectSocket } from '../lib/socket';
 import PaginationFooter from '../components/PaginationFooter';
@@ -110,6 +111,7 @@ const Dashboard = () => {
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [liveCallSearch, setLiveCallSearch] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     if (!token) return undefined;
@@ -161,9 +163,14 @@ const Dashboard = () => {
         
         if (statsRes.status === 'fulfilled') {
           setStats(statsRes.value.data);
+          setLoadError('');
+        } else {
+          console.error('Dashboard primary stats fetch error:', statsRes.reason);
+          setLoadError(getApiErrorMessage(statsRes.reason));
         }
       } catch (err) {
         console.error('Dashboard primary stats fetch error:', err);
+        if (!cancelled) setLoadError(getApiErrorMessage(err));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -191,6 +198,7 @@ const Dashboard = () => {
         if (!cancelled) {
           setRecentCalls([]);
           setRecentPagination({ page: 1, pageSize: recentPageSize, totalItems: 0, totalPages: 1 });
+          setLoadError(getApiErrorMessage(err));
         }
         console.error('Recent calls fetch error:', err);
       }
@@ -209,6 +217,7 @@ const Dashboard = () => {
         setAgentPerformanceMeta(res.data.meta);
       } catch (err) {
         console.error('Agent performance fetch error:', err);
+        if (!cancelled) setLoadError(getApiErrorMessage(err));
       }
     })();
     return () => { cancelled = true; };
@@ -227,6 +236,12 @@ const Dashboard = () => {
       <h1 className="text-[28px] md:text-[32px] font-display font-[900] text-gray-900 tracking-tight mb-1 md:mb-2">
         Dashboard
       </h1>
+
+      {loadError && (
+        <div className="rounded-[12px] bg-red-50 px-4 py-3 text-[13px] font-semibold text-red-700">
+          {loadError}
+        </div>
+      )}
 
       {/* ───────────────────────── OVERVIEW (green section) ───────────────────────── */}
       <section

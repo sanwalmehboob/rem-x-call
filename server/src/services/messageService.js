@@ -1,6 +1,7 @@
 const { Op } = require('sequelize');
 const { Company, Message, User } = require('../models');
 const ApiError = require('../utils/ApiError');
+const logger = require('../utils/logger');
 
 const MESSAGE_STATUSES = new Set(['pending', 'sent', 'delivered', 'read', 'failed']);
 /** Count as unread for badges until explicitly read (excludes failed deliveries). */
@@ -305,8 +306,10 @@ const createMessage = async (payload = {}, user) => {
             }
         }
     } catch (pushError) {
-        const logger = require('../utils/logger');
-        logger.error('[MessageService] Error triggering push notification:', pushError);
+        // The message itself is persisted; notification delivery is best-effort.
+        logger.error(`[MessageService] Error triggering push notification: ${pushError.message}`, {
+            stack: pushError.stack,
+        });
     }
 
     return getMessageByIdWithSender(created.id);

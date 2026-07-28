@@ -6,7 +6,7 @@ const morgan = require('morgan');
 
 const config = require('./config/config');
 const logger = require('./utils/logger');
-const { errorConverter, errorHandler } = require('./middleware/errorMiddleware');
+const { errorConverter, errorHandler, notFoundHandler } = require('./middleware/errorMiddleware');
 const ApiError = require('./utils/ApiError');
 const { expressCorsOptions } = require('./utils/corsFromConfig');
 const routes = require('./routes');
@@ -41,6 +41,7 @@ if (config.get('env') === 'development') {
     });
 }
 
+app.use(notFoundHandler);
 app.use(errorConverter);
 app.use(errorHandler);
 

@@ -37,8 +37,9 @@ export function AuthProvider({ children }) {
       if (storedUser) {
         try {
           setUser(JSON.parse(storedUser));
-        } catch {
-          /* ignore corrupt cache */
+        } catch (parseError) {
+          console.error('Discarding corrupt cached user:', parseError);
+          localStorage.removeItem(USER_KEY);
         }
       }
 

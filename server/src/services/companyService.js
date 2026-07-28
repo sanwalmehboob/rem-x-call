@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { sequelize, Company, User, SubscriptionPlan, Message } = require('../models');
 const ApiError = require('../utils/ApiError');
+const logger = require('../utils/logger');
 const { sendAgentInviteEmail } = require('./emailService');
 
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
@@ -270,7 +271,9 @@ const createCompanyWithAgent = async (payload) => {
         return { company, agent, temporaryPassword };
     });
 
-    await sendAgentInviteEmail({
+    // The company is already committed, so an email failure must be reported
+    // to the caller instead of failing the whole request or being assumed sent.
+    const emailResult = await sendInviteEmailReportingFailure({
         to: email,
         greetingName: firstName || result.agent.username,
         companyName: name,
@@ -283,7 +286,7 @@ const createCompanyWithAgent = async (payload) => {
     return {
         company: result.company.toJSON(),
         agent: agentJson,
-        emailSent: true,
+        ...emailResult,
     };
 };
 
@@ -523,8 +526,9 @@ const updateCompanyByAdmin = async (companyId, payload, adminUser = null) => {
                     updateType: 'subscription',
                 }
             }).catch(err => {
-                const logger = require('../utils/logger');
-                logger.error('[CompanyService] Error creating billing notification:', err);
+                logger.error(`[CompanyService] Error creating billing notification: ${err.message}`, {
+                    stack: err.stack,
+                });
             });
         }
     }
@@ -541,6 +545,26 @@ const getPrimaryAgentForCompany = async (companyId) => {
         throw new ApiError(404, 'No agent account found for this company');
     }
     return agent;
+};
+
+/**
+ * Sends an invite email and reports the outcome instead of throwing: the caller has
+ * already persisted state, so the response tells the admin whether the email went out.
+ * @returns {Promise<{ emailSent: boolean, emailError?: string }>}
+ */
+const sendInviteEmailReportingFailure = async (options) => {
+    try {
+        const result = await sendAgentInviteEmail(options);
+        if (result?.skipped) {
+            return { emailSent: false, emailError: 'Email delivery is not configured on the server' };
+        }
+        return { emailSent: true };
+    } catch (error) {
+        logger.error(`[CompanyService] Failed to send invite email to ${options.to}: ${error.message}`, {
+            stack: error.stack,
+        });
+        return { emailSent: false, emailError: 'The invite email could not be delivered' };
+    }
 };
 
 const resendCompanyInvite = async (companyId) => {
@@ -562,14 +586,14 @@ const resendCompanyInvite = async (companyId) => {
     company.inviteCancelledAt = null;
     await company.save();
 
-    await sendAgentInviteEmail({
+    const emailResult = await sendInviteEmailReportingFailure({
         to: agent.email,
         greetingName: agent.firstName || agent.username,
         companyName: company.name,
         temporaryPassword,
     });
 
-    return { resent: true };
+    return { resent: true, ...emailResult };
 };
 
 const cancelCompanyInvite = async (companyId) => {

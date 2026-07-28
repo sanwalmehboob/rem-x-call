@@ -56,7 +56,7 @@ const FilterDropdown = ({ filter, setFilter }) => {
 
 const InboxPanel = ({ isOpen }) => {
   const [filter, setFilter] = useState('all');
-  const { notifications, markRead, archiveNotif, markAllRead, loading } = useNotifications(filter);
+  const { notifications, markRead, archiveNotif, markAllRead, loading, error, refresh } = useNotifications(filter);
 
   return (
     <div className={`absolute top-[76px] bottom-0 left-0 w-full sm:w-[420px] bg-white shadow-[10px_0_40px_rgba(0,0,0,0.04)] border-r border-gray-100 z-40 transition-transform duration-300 ease-out flex flex-col ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}>
@@ -77,11 +77,21 @@ const InboxPanel = ({ isOpen }) => {
         <FilterDropdown filter={filter} setFilter={setFilter} />
       </div>
 
+      {error && (
+        <div className="mx-6 mt-4 rounded-xl bg-red-50 px-4 py-3 text-[12px] font-semibold text-red-700 flex items-start justify-between gap-3">
+          <span>{error}</span>
+          <button onClick={refresh} className="shrink-0 underline hover:no-underline">
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Notifications List */}
       <div className="flex-1 overflow-y-auto">
         {loading && notifications.length === 0 ? (
           <div className="p-6 text-center text-[13px] text-gray-400 font-semibold">Loading...</div>
         ) : notifications.length === 0 ? (
+          error ? null : (
           <div className="p-10 text-center flex flex-col items-center justify-center gap-2 mt-24">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-black">
               <path d="M4.5 12.75l6 6 9-13.5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -91,6 +101,7 @@ const InboxPanel = ({ isOpen }) => {
               You'll be notified here for @mentions, page activity, and more
             </p>
           </div>
+          )
         ) : (
           notifications.map(notif => {
             const timeStr = new Date(notif.createdAt).toLocaleDateString(undefined, {
