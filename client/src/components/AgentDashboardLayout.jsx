@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { useUnreadMessageCount } from '../hooks/useUnreadMessageCount';
 import { useNotifications } from '../hooks/useNotifications';
 import {
@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import InboxPanel from './InboxPanel';
 import { useAuth } from '../context/AuthContext';
+import { useClickOutside } from '../hooks/useClickOutside';
+import { useLogout } from '../hooks/useLogout';
+import { getUserAvatarUrl, getUserDisplayName } from '../lib/user';
 
 const getSidebarBrandName = (name) => {
   const words = String(name || 'RemXCall')
@@ -25,11 +28,6 @@ const getSidebarBrandName = (name) => {
     .split(/\s+/)
     .filter(Boolean);
   return words[0] || 'RemXCall';
-};
-
-const getUserDisplayName = (user) => {
-  const fullName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim();
-  return fullName || user?.username || user?.email || 'Agent';
 };
 
 const AgentLogo = ({ user, whiteLabelEnabled }) => (
@@ -70,15 +68,13 @@ export default function AgentDashboardLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const profileMenuRef = useRef(null);
   const location = useLocation();
-  const navigate = useNavigate();
-  const { logout, user } = useAuth();
+  const { user } = useAuth();
+  const { handleLogout, isLoggingOut } = useLogout();
 
-  const headerAvatarSrc =
-    user?.profileImageUrl ||
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.username || user?.email || 'User')}&background=e5e7eb&color=374151&size=128`;
+  const headerAvatarSrc = getUserAvatarUrl(user);
+  const displayName = getUserDisplayName(user, 'Agent');
   const whiteLabelEnabled = Boolean(user?.company?.subscriptionPlan?.whiteLabelEnabled);
   const primary = whiteLabelEnabled ? user?.company?.primaryBrandColor || '#000000' : '#000000';
   const secondary = whiteLabelEnabled ? user?.company?.secondaryBrandColor || '#111111' : '#111111';
@@ -95,15 +91,6 @@ export default function AgentDashboardLayout() {
     return ['Dashboard'];
   }, [location.pathname]);
 
-  const handleLogout = async () => {
-    setIsLoggingOut(true);
-    try {
-      await logout();
-      navigate('/login', { replace: true });
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
 
   /** Only collapse the drawer on small screens after navigation — desktop sidebar stays open. */
   const closeSidebarIfMobile = useCallback(() => {
@@ -112,15 +99,8 @@ export default function AgentDashboardLayout() {
     }
   }, []);
 
-  useEffect(() => {
-    if (!isProfileMenuOpen) return undefined;
-    const onPointerDown = (event) => {
-      if (profileMenuRef.current?.contains(event.target)) return;
-      setIsProfileMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [isProfileMenuOpen]);
+  const closeProfileMenu = useCallback(() => setIsProfileMenuOpen(false), []);
+  useClickOutside(profileMenuRef, closeProfileMenu, isProfileMenuOpen);
 
   return (
     <div className="relative flex h-screen h-dvh min-h-0 w-full overflow-hidden bg-[#f4f5f7] font-sans">
@@ -226,7 +206,7 @@ export default function AgentDashboardLayout() {
           {isProfileMenuOpen && (
             <div className="mb-3 overflow-hidden rounded-xl bg-white text-gray-900 shadow-xl shadow-black/25 ring-1 ring-black/10">
               <div className="border-b border-gray-100 px-4 py-3">
-                <p className="truncate text-[14px] font-bold leading-tight">{getUserDisplayName(user)}</p>
+                <p className="truncate text-[14px] font-bold leading-tight">{displayName}</p>
                 <p className="truncate text-[12px] font-medium text-gray-500">{user?.email || 'No email'}</p>
               </div>
               <NavLink
@@ -264,7 +244,7 @@ export default function AgentDashboardLayout() {
               className="h-10 w-10 shrink-0 rounded-full border border-white/20 bg-white/20 object-cover"
             />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[14px] font-bold leading-tight">{getUserDisplayName(user)}</p>
+              <p className="truncate text-[14px] font-bold leading-tight">{displayName}</p>
               <p className="truncate text-[12px] font-medium text-white/60">{user?.email || 'No email'}</p>
             </div>
             <ChevronDown

@@ -2,6 +2,8 @@ const catchAsync = require('../utils/catchAsync');
 const ApiError = require('../utils/ApiError');
 const { Op } = require('sequelize');
 const { Company, SubscriptionPlan, SubscriptionHistory } = require('../models');
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
+const { buildLikeOrWhere } = require('../utils/searchFilters');
 
 /**
  * GET /subscriptions/current
@@ -63,25 +65,16 @@ const getSubscriptionHistory = catchAsync(async (req, res) => {
         throw new ApiError(404, 'No billing history found');
     }
 
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-    const pageSize = Math.min(Math.max(parseInt(req.query.pageSize, 10) || 20, 1), 100);
-    const offset = (page - 1) * pageSize;
-    const search = String(req.query.search || '').trim();
-    const cycle = String(req.query.cycle || '').trim().toLowerCase();
+    const { page, pageSize, offset } = resolvePagination(req.query);
+    const search = normalizeText(req.query.search);
+    const cycle = normalizeText(req.query.cycle).toLowerCase();
     const where = { companyId: user.companyId };
 
     if (['monthly', 'yearly'].includes(cycle)) {
         where.billingCycle = cycle;
     }
 
-    if (search) {
-        where[Op.or] = [
-            { planName: { [Op.like]: `%${search}%` } },
-            { action: { [Op.like]: `%${search}%` } },
-            { status: { [Op.like]: `%${search}%` } },
-            { billingCycle: { [Op.like]: `%${search}%` } },
-        ];
-    }
+    Object.assign(where, buildLikeOrWhere(['planName', 'action', 'status', 'billingCycle'], search));
 
     const { rows, count } = await SubscriptionHistory.findAndCountAll({
         where,
@@ -100,12 +93,7 @@ const getSubscriptionHistory = catchAsync(async (req, res) => {
             date: item.date,
             status: item.status,
         })),
-        pagination: {
-            page,
-            pageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / pageSize)),
-        },
+        pagination: buildPaginationMeta({ page, pageSize, totalItems: count }),
     });
 });
 

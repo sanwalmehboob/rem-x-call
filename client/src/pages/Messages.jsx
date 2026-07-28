@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useSearchQueryParam } from '../hooks/useSearchQueryParam';
 import { Search, ArrowUp, ChevronLeft, Paperclip } from 'lucide-react';
 import { api } from '../lib/api';
 import { connectSocket, disconnectSocket, getSocket } from '../lib/socket';
+import { subscribePresence } from '../lib/presence';
 import { useAuth } from '../context/AuthContext';
+import { getPlaceholderAvatarUrl } from '../lib/user';
 
 const fmtTime = (value) => {
   if (!value) return '--:--';
@@ -41,8 +44,7 @@ const formatRelativeTime = (value) => {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
 
-const threadAvatar = (label) =>
-  `https://ui-avatars.com/api/?name=${encodeURIComponent(label || 'User')}&background=f4f5f7`;
+const threadAvatar = (label) => getPlaceholderAvatarUrl(label);
 
 const isImageUrl = (url) => /\.(png|jpe?g|gif|webp)(\?|$)/i.test(url || '');
 
@@ -63,22 +65,8 @@ const Messages = () => {
   const [convoPage, setConvoPage] = useState(1);
   const [convoPageSize] = useState(10);
   const [convoPagination, setConvoPagination] = useState({ page: 1, pageSize: 10, totalItems: 0, totalPages: 1 });
-  const [searchParams, setSearchParams] = useSearchParams();
-  const searchText = searchParams.get('q') ?? '';
+  const [searchText, setThreadSearch] = useSearchQueryParam();
   const debouncedSearch = useDebouncedValue(searchText, 300);
-
-  const setThreadSearch = (value) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        const v = String(value ?? '');
-        if (v.trim()) next.set('q', v);
-        else next.delete('q');
-        return next;
-      },
-      { replace: true }
-    );
-  };
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
   const [peerTyping, setPeerTyping] = useState(false);
@@ -254,8 +242,6 @@ const Messages = () => {
     const socket = connectSocket(token);
     if (!socket) return undefined;
 
-    const onConnect = () => setIsSocketConnected(true);
-    const onDisconnect = () => setIsSocketConnected(false);
     const onCreated = (payload) => {
       const message = payload?.message;
       if (!message?.companyId) return;
@@ -280,38 +266,20 @@ const Messages = () => {
       if (payload.userId === user?.id) return;
       setPeerTyping(Boolean(payload.typing));
     };
-    const onOnlineList = (list) => {
-      setOnlineUserIds(new Set((list || []).map(Number)));
-    };
-    const onOnlineStatus = (payload) => {
-      const { userId, online } = payload || {};
-      if (!userId) return;
-      setOnlineUserIds((prev) => {
-        const next = new Set(prev);
-        if (online) next.add(Number(userId));
-        else next.delete(Number(userId));
-        return next;
-      });
-    };
+    const unsubscribePresence = subscribePresence(socket, {
+      setConnected: setIsSocketConnected,
+      setOnlineUserIds,
+    });
 
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
     socket.on('messages:created', onCreated);
     socket.on('messages:status-updated', onStatusUpdated);
     socket.on('messages:typing', onTyping);
-    socket.on('users:online-list', onOnlineList);
-    socket.on('users:online-status', onOnlineStatus);
-    setIsSocketConnected(socket.connected);
-    socket.emit('users:request-online');
 
     return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
       socket.off('messages:created', onCreated);
       socket.off('messages:status-updated', onStatusUpdated);
       socket.off('messages:typing', onTyping);
-      socket.off('users:online-list', onOnlineList);
-      socket.off('users:online-status', onOnlineStatus);
+      unsubscribePresence();
       disconnectSocket();
     };
   }, [token, upsertMessage, user?.id]);

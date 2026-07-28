@@ -143,31 +143,20 @@ const initializeSocket = (server) => {
             socket.leave(room);
         });
 
-        socket.on('typing:start', (payload = {}) => {
+        const broadcastTyping = (typing) => (payload = {}) => {
             const companyId = parseCompanyId(payload.companyId);
             if (!companyId || !canAccessCompany(socket.user, companyId)) {
                 return;
             }
-            const room = getCompanyRoom(companyId);
-            socket.to(room).emit('messages:typing', {
+            socket.to(getCompanyRoom(companyId)).emit('messages:typing', {
                 companyId,
                 userId: socket.userId,
-                typing: true,
+                typing,
             });
-        });
+        };
 
-        socket.on('typing:stop', (payload = {}) => {
-            const companyId = parseCompanyId(payload.companyId);
-            if (!companyId || !canAccessCompany(socket.user, companyId)) {
-                return;
-            }
-            const room = getCompanyRoom(companyId);
-            socket.to(room).emit('messages:typing', {
-                companyId,
-                userId: socket.userId,
-                typing: false,
-            });
-        });
+        socket.on('typing:start', broadcastTyping(true));
+        socket.on('typing:stop', broadcastTyping(false));
 
         socket.on('disconnect', () => {
             logger.info(`User disconnected: ${socket.id}`);

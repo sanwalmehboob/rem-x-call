@@ -1,27 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { Plus, MoreVertical, Edit2, Trash2, Mail, Calendar, X, Search } from 'lucide-react';
 import { api } from '../lib/api';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useSearchQueryParam } from '../hooks/useSearchQueryParam';
 import PaginationFooter from '../components/PaginationFooter';
 
 const Subscriptions = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const qRaw = searchParams.get('q') ?? '';
+  const [qRaw, setListQuery] = useSearchQueryParam();
   const debouncedQ = useDebouncedValue(qRaw, 300);
-
-  const setListQuery = (value) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        const v = String(value ?? '');
-        if (v.trim()) next.set('q', v);
-        else next.delete('q');
-        return next;
-      },
-      { replace: true }
-    );
-  };
 
   const [plans, setPlans] = useState([]);
   const [page, setPage] = useState(1);

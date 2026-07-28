@@ -1,5 +1,6 @@
 import React from 'react';
 import { FileText, PhoneCall, X } from 'lucide-react';
+import { getPlaceholderAvatarUrl } from '../../lib/user';
 
 export default function ContactDetailModal({
   contact,
@@ -31,7 +32,7 @@ export default function ContactDetailModal({
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 pr-8">
           <img
-            src={`https://ui-avatars.com/api/?name=${encodeURIComponent(contact.fullName || 'Contact')}&background=eaffd6&color=111827&size=96`}
+            src={getPlaceholderAvatarUrl(contact.fullName || 'Contact', { background: 'eaffd6', color: '111827', size: 96 })}
             alt=""
             className="w-16 h-16 rounded-2xl shrink-0"
           />

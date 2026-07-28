@@ -16,6 +16,7 @@ import { api } from '../../lib/api';
 import ContactDetailModal from '../../components/modals/ContactDetailModal';
 import QuickNoteModal from '../../components/modals/QuickNoteModal';
 import PaginationFooter from '../../components/PaginationFooter';
+import { getPlaceholderAvatarUrl } from '../../lib/user';
 
 const STATUS_OPTIONS = [
   { id: 'all', label: 'All statuses' },
@@ -303,7 +304,7 @@ export default function AgentContactManagement() {
                 <td className="p-4">
                   <div className="flex items-center gap-2 min-w-0 max-w-[180px]">
                     <img
-                      src={`https://ui-avatars.com/api/?name=${encodeURIComponent(contact.companyName || 'CN')}&background=f4f5f7&size=40`}
+                      src={getPlaceholderAvatarUrl(contact.companyName || 'CN', { size: 40 })}
                       alt=""
                       className="w-8 h-8 rounded-full shrink-0"
                     />

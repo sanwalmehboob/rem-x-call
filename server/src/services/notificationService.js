@@ -1,6 +1,7 @@
 const { FcmToken, Notification } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { sendPushNotification } = require('../utils/firebase');
+const { resolvePagination, buildPaginationMeta } = require('../utils/pagination');
 
 /**
  * Registers an FCM device token for a user.
@@ -105,9 +106,7 @@ const getNotifications = async (userId, { filter = 'all', page = 1, pageSize = 2
         const logger = require('../utils/logger');
         logger.error('[NotificationService] Error in JIT subscription check:', err);
     }
-    const safePage = Math.max(Number(page) || 1, 1);
-    const safePageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
-    const offset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
 
     const where = { userId };
     if (filter === 'unread') {
@@ -136,12 +135,7 @@ const getNotifications = async (userId, { filter = 'all', page = 1, pageSize = 2
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
         unreadCount,
     };
 };

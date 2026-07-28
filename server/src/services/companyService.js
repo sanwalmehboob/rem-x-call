@@ -3,6 +3,8 @@ const { Op } = require('sequelize');
 const { sequelize, Company, User, SubscriptionPlan, Message } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { sendAgentInviteEmail } = require('./emailService');
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
+const { buildCompanySearchWhere } = require('./companySearchService');
 
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 
@@ -71,13 +73,35 @@ const normalizeFont = (value) => {
 const DEFAULT_PRIMARY_BRAND_COLOR = '#000000';
 const DEFAULT_SECONDARY_BRAND_COLOR = '#111111';
 
-const toPositiveInt = (value, fallback) => {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isNaN(parsed) || parsed <= 0) return fallback;
-    return parsed;
+/** Applies the white-label branding fields present in `payload` to a company instance. */
+const applyBrandingFields = (company, payload) => {
+    if (payload.whiteLabelLogoUrl !== undefined) {
+        company.whiteLabelLogoUrl = payload.whiteLabelLogoUrl
+            ? String(payload.whiteLabelLogoUrl).trim().slice(0, 2048)
+            : null;
+    }
+    if (payload.primaryBrandColor !== undefined) {
+        company.primaryBrandColor = normalizeColor(payload.primaryBrandColor);
+    }
+    if (payload.secondaryBrandColor !== undefined) {
+        company.secondaryBrandColor = normalizeColor(payload.secondaryBrandColor);
+    }
+    if (payload.brandFont !== undefined) {
+        company.brandFont = normalizeFont(payload.brandFont);
+    }
 };
 
-/** Sequelize `Company` instance with `members` association loaded. */
+/** Applies the company name from either `companyName` or `name`, rejecting blanks. */
+const applyCompanyName = (company, payload) => {
+    if (payload.companyName === undefined && payload.name === undefined) return;
+    const nextName = normalizeText(payload.companyName ?? payload.name);
+    if (!nextName) {
+        throw new ApiError(400, 'Company name cannot be empty');
+    }
+    company.name = nextName;
+};
+
+/** Primary agent of a company that has its `members` association loaded (instance or JSON). */
 const getPrimaryCompanyAgentUser = (company) => {
     const members = company.members || [];
     return members.find((m) => m.role === 'user') || members[0] || null;
@@ -85,8 +109,7 @@ const getPrimaryCompanyAgentUser = (company) => {
 
 const shapeCompanyForResponse = (companyInstance) => {
     const json = typeof companyInstance.toJSON === 'function' ? companyInstance.toJSON() : companyInstance;
-    const members = json.members || [];
-    const agent = members.find((m) => m.role === 'user') || members[0] || null;
+    const agent = getPrimaryCompanyAgentUser(json);
     delete json.members;
     const agentOut = agent
         ? { ...agent, displayName: formatAgentDisplayName(agent) }
@@ -97,30 +120,9 @@ const shapeCompanyForResponse = (companyInstance) => {
     };
 };
 
-const companyIdsMatchingAgentSearch = async (trimmed) => {
-    if (!trimmed) return [];
-    const agentRows = await User.findAll({
-        where: {
-            role: 'user',
-            companyId: { [Op.ne]: null },
-            [Op.or]: [
-                { username: { [Op.like]: `%${trimmed}%` } },
-                { email: { [Op.like]: `%${trimmed}%` } },
-                { firstName: { [Op.like]: `%${trimmed}%` } },
-                { lastName: { [Op.like]: `%${trimmed}%` } },
-            ],
-        },
-        attributes: ['companyId'],
-        raw: true,
-    });
-    return [...new Set(agentRows.map((r) => r.companyId).filter(Boolean))];
-};
-
 const listCompaniesForAdmin = async ({ page = 1, pageSize = 20, tab = 'all', q = '' } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
-    const trimmedQuery = String(q || '').trim();
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
+    const trimmedQuery = normalizeText(q);
 
     const clauses = [];
     if (tab === 'active') {
@@ -134,14 +136,9 @@ const listCompaniesForAdmin = async ({ page = 1, pageSize = 20, tab = 'all', q =
         throw new ApiError(400, 'Invalid companies tab');
     }
 
-    if (trimmedQuery) {
-        const agentCompanyIds = await companyIdsMatchingAgentSearch(trimmedQuery);
-        clauses.push({
-            [Op.or]: [
-                { name: { [Op.like]: `%${trimmedQuery}%` } },
-                ...(agentCompanyIds.length ? [{ id: { [Op.in]: agentCompanyIds } }] : []),
-            ],
-        });
+    const searchWhere = await buildCompanySearchWhere(trimmedQuery);
+    if (searchWhere) {
+        clauses.push(searchWhere);
     }
 
     const where = clauses.length ? { [Op.and]: clauses } : {};
@@ -170,17 +167,12 @@ const listCompaniesForAdmin = async ({ page = 1, pageSize = 20, tab = 'all', q =
 
     return {
         items: rows.map(shapeCompanyForResponse),
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
 const createCompanyWithAgent = async (payload) => {
-    const name = String(payload.companyName || payload.name || '').trim();
+    const name = normalizeText(payload.companyName || payload.name);
     if (!name) {
         throw new ApiError(400, 'Company name is required');
     }
@@ -371,13 +363,7 @@ const updateCompanyByAdmin = async (companyId, payload, adminUser = null) => {
         }
         await currentAgent.save();
     }
-    if (payload.companyName !== undefined || payload.name !== undefined) {
-        const nextName = String(payload.companyName ?? payload.name ?? '').trim();
-        if (!nextName) {
-            throw new ApiError(400, 'Company name cannot be empty');
-        }
-        company.name = nextName;
-    }
+    applyCompanyName(company, payload);
     if (
         payload.businessEmail !== undefined ||
         payload.companyBusinessEmail !== undefined ||
@@ -442,20 +428,7 @@ const updateCompanyByAdmin = async (companyId, payload, adminUser = null) => {
         company.secondaryBrandColor = null;
         company.brandFont = null;
     } else {
-        if (payload.whiteLabelLogoUrl !== undefined) {
-            company.whiteLabelLogoUrl = payload.whiteLabelLogoUrl
-                ? String(payload.whiteLabelLogoUrl).trim().slice(0, 2048)
-                : null;
-        }
-        if (payload.primaryBrandColor !== undefined) {
-            company.primaryBrandColor = normalizeColor(payload.primaryBrandColor);
-        }
-        if (payload.secondaryBrandColor !== undefined) {
-            company.secondaryBrandColor = normalizeColor(payload.secondaryBrandColor);
-        }
-        if (payload.brandFont !== undefined) {
-            company.brandFont = normalizeFont(payload.brandFont);
-        }
+        applyBrandingFields(company, payload);
     }
     if (payload.inviteStatus !== undefined) {
         const inviteStatus = String(payload.inviteStatus || '').trim().toLowerCase();
@@ -689,33 +662,14 @@ const updateCompanyBrandingForUser = async (user, payload = {}) => {
         throw new ApiError(404, 'Company not found');
     }
     
-    if (payload.companyName !== undefined || payload.name !== undefined) {
-        const nextName = String(payload.companyName ?? payload.name ?? '').trim();
-        if (!nextName) {
-            throw new ApiError(400, 'Company name cannot be empty');
-        }
-        company.name = nextName;
-    }
-    
+    applyCompanyName(company, payload);
+
     if (payload.businessEmail !== undefined) {
         const be = normalizeEmail(payload.businessEmail);
         company.businessEmail = be || null;
     }
-    
-    if (payload.whiteLabelLogoUrl !== undefined) {
-        company.whiteLabelLogoUrl = payload.whiteLabelLogoUrl
-            ? String(payload.whiteLabelLogoUrl).trim().slice(0, 2048)
-            : null;
-    }
-    if (payload.primaryBrandColor !== undefined) {
-        company.primaryBrandColor = normalizeColor(payload.primaryBrandColor);
-    }
-    if (payload.secondaryBrandColor !== undefined) {
-        company.secondaryBrandColor = normalizeColor(payload.secondaryBrandColor);
-    }
-    if (payload.brandFont !== undefined) {
-        company.brandFont = normalizeFont(payload.brandFont);
-    }
+
+    applyBrandingFields(company, payload);
     await company.save();
     return getCompanyBrandingForUser(user);
 };

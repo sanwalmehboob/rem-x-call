@@ -51,6 +51,16 @@ const getTokenExpiryDate = (token) => {
     return new Date(payload.exp * 1000);
 };
 
+/** Public session metadata returned with auth tokens. */
+const serializeSession = (session) => ({
+    sid: session.sid,
+    clientType: session.clientType,
+    platform: session.platform,
+    appVersion: session.appVersion,
+    deviceId: session.deviceId,
+    lastSeenAt: session.lastSeenAt,
+});
+
 /**
  * Build tokens for an existing session record.
  * @param {User} user
@@ -130,14 +140,7 @@ const generateAuthTokens = async (user, sessionMeta = {}) => {
     const tokens = await generateTokensForSession(user, session);
     return {
         ...tokens,
-        session: {
-            sid: session.sid,
-            clientType: session.clientType,
-            platform: session.platform,
-            appVersion: session.appVersion,
-            deviceId: session.deviceId,
-            lastSeenAt: session.lastSeenAt,
-        },
+        session: serializeSession(session),
     };
 };
 
@@ -205,14 +208,7 @@ const refreshAuth = async (refreshToken, sessionMeta = {}) => {
     const tokens = await generateTokensForSession(user, session);
     return {
         ...tokens,
-        session: {
-            sid: session.sid,
-            clientType: session.clientType,
-            platform: session.platform,
-            appVersion: session.appVersion,
-            deviceId: session.deviceId,
-            lastSeenAt: session.lastSeenAt,
-        },
+        session: serializeSession(session),
     };
 };
 

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Mail, Eye, EyeOff } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import Logo from '../components/Logo';
+import AuthPageHeader from '../components/AuthPageHeader';
+import PasswordVisibilityToggle from '../components/PasswordVisibilityToggle';
 import { useAuth } from '../context/AuthContext';
 import { getApiErrorMessage } from '../lib/apiError';
 import { homePathForRole } from '../lib/roles';
@@ -47,11 +48,7 @@ const Login = () => {
 
   return (
     <div className="w-full animate-in fade-in zoom-in duration-300">
-      <div className="text-center mb-10">
-        <Logo />
-        <h1 className="text-[32px] font-[790] leading-[28px] tracking-[-0.04em] text-[#1a1a1a] mb-3 font-['SF_Compact',_system-ui,_sans-serif]">Welcome to RemXCall</h1>
-        <p className="text-[15px] text-gray-500 font-medium">Connect Instantly with clients</p>
-      </div>
+      <AuthPageHeader title="Welcome to RemXCall" subtitle="Connect Instantly with clients" />
 
       <form onSubmit={handleSubmit} autoComplete="off" className="space-y-5">
         {formError && (
@@ -87,13 +84,11 @@ const Login = () => {
                onChange={(e) => setPassword(e.target.value)}
              />
              <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-               <button
-                 type="button"
-                 onClick={() => setShowPassword(!showPassword)}
+               <PasswordVisibilityToggle
+                 visible={showPassword}
+                 onToggle={() => setShowPassword(!showPassword)}
                  className="text-gray-400 hover:text-gray-600 focus:outline-none"
-               >
-                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-               </button>
+               />
              </div>
            </div>
            {passwordError && <p className="mt-1.5 text-xs text-red-500 ml-1 font-medium">{passwordError}</p>}

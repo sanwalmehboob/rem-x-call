@@ -1,28 +1,12 @@
 const { Op, literal } = require('sequelize');
 const { Contact, CallLog, User, ContactFraudFlag, ContactDispute } = require('../models');
 const ApiError = require('../utils/ApiError');
-const { getMediaUrl } = require('../utils/mediaUrl');
+const { applyMediaUrlsToAll } = require('../utils/mediaUrl');
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
+const { percentChange, resolvePeriodRange, buildDateRangeWhere } = require('../utils/stats');
+const { buildContactSearchWhere } = require('../utils/searchFilters');
 
 const CONTACT_STATUSES = new Set(['active', 'inactive']);
-
-const normalizeSearch = (value) => (typeof value === 'string' ? value.trim() : '');
-const toPositiveInt = (value, fallback) => {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isNaN(parsed) || parsed <= 0) return fallback;
-    return parsed;
-};
-
-const buildContactSearchWhere = (search) => {
-    const q = normalizeSearch(search);
-    if (!q) return {};
-    return {
-        [Op.or]: [
-            { fullName: { [Op.like]: `%${q}%` } },
-            { phone: { [Op.like]: `%${q}%` } },
-            { companyName: { [Op.like]: `%${q}%` } },
-        ],
-    };
-};
 
 const getContacts = async ({ 
     tab = 'unassigned', 
@@ -34,9 +18,7 @@ const getContacts = async ({
     lastContacted,
     req
 } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
     const where = buildContactSearchWhere(search);
 
     if (assignedAgentId !== undefined) {
@@ -94,50 +76,24 @@ const getContacts = async ({
         offset,
     });
 
-    // Format avatar URLs
-    rows.forEach(r => {
-        if (r.avatarUrl !== undefined) {
-            if (typeof r.setDataValue === 'function') {
-                r.setDataValue('avatarUrl', getMediaUrl(req, r.avatarUrl));
-            } else {
-                r.avatarUrl = getMediaUrl(req, r.avatarUrl);
-            }
-        }
-    });
+    applyMediaUrlsToAll(req, rows, ['avatarUrl']);
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
 const getCallLogs = async ({ search = '', page = 1, pageSize = 20, req } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
-    const q = normalizeSearch(search);
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
+    const q = normalizeText(search);
     const include = [
         {
             model: Contact,
             as: 'contact',
             attributes: ['id', 'fullName', 'phone', 'companyName', 'avatarUrl'],
             required: true,
-            ...(q
-                ? {
-                      where: {
-                          [Op.or]: [
-                              { fullName: { [Op.like]: `%${q}%` } },
-                              { phone: { [Op.like]: `%${q}%` } },
-                              { companyName: { [Op.like]: `%${q}%` } },
-                          ],
-                      },
-                  }
-                : {}),
+            ...(q ? { where: buildContactSearchWhere(q) } : {}),
         },
     ];
 
@@ -148,41 +104,19 @@ const getCallLogs = async ({ search = '', page = 1, pageSize = 20, req } = {}) =
         offset,
     });
 
-    rows.forEach(r => {
-        if (typeof r.setDataValue === 'function') {
-            if (r.recordingUrl !== undefined) {
-                r.setDataValue('recordingUrl', getMediaUrl(req, r.recordingUrl));
-            }
-            if (r.contact && typeof r.contact.setDataValue === 'function') {
-                if (r.contact.avatarUrl !== undefined) {
-                    r.contact.setDataValue('avatarUrl', getMediaUrl(req, r.contact.avatarUrl));
-                }
-            }
-        } else {
-            if (r.recordingUrl !== undefined) {
-                r.recordingUrl = getMediaUrl(req, r.recordingUrl);
-            }
-            if (r.contact && r.contact.avatarUrl !== undefined) {
-                r.contact.avatarUrl = getMediaUrl(req, r.contact.avatarUrl);
-            }
-        }
-    });
+    applyMediaUrlsToAll(req, rows, ['recordingUrl']);
+    applyMediaUrlsToAll(req, rows.map((r) => r.contact), ['avatarUrl']);
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
 const createContact = async (payload) => {
-    const fullName = normalizeSearch(payload.fullName);
-    const phone = normalizeSearch(payload.phone);
-    const companyName = normalizeSearch(payload.companyName);
+    const fullName = normalizeText(payload.fullName);
+    const phone = normalizeText(payload.phone);
+    const companyName = normalizeText(payload.companyName);
 
     if (!fullName || !phone || !companyName) {
         throw new ApiError(400, 'fullName, phone and companyName are required');
@@ -201,7 +135,7 @@ const createContact = async (payload) => {
         createData.followUpDate = payload.followUpDate;
     }
     if (payload.notes !== undefined) {
-        const notes = normalizeSearch(payload.notes);
+        const notes = normalizeText(payload.notes);
         createData.notes = notes ? notes.slice(0, 5000) : null;
     }
 
@@ -220,17 +154,17 @@ const updateContact = async (contactId, payload) => {
     const contact = await getContactById(contactId);
 
     if (payload.fullName !== undefined) {
-        const fullName = normalizeSearch(payload.fullName);
+        const fullName = normalizeText(payload.fullName);
         if (!fullName) throw new ApiError(400, 'fullName cannot be empty');
         contact.fullName = fullName;
     }
     if (payload.phone !== undefined) {
-        const phone = normalizeSearch(payload.phone);
+        const phone = normalizeText(payload.phone);
         if (!phone) throw new ApiError(400, 'phone cannot be empty');
         contact.phone = phone;
     }
     if (payload.companyName !== undefined) {
-        const companyName = normalizeSearch(payload.companyName);
+        const companyName = normalizeText(payload.companyName);
         if (!companyName) throw new ApiError(400, 'companyName cannot be empty');
         contact.companyName = companyName;
     }
@@ -247,7 +181,7 @@ const updateContact = async (contactId, payload) => {
         contact.followUpDate = payload.followUpDate;
     }
     if (payload.notes !== undefined) {
-        const notes = normalizeSearch(payload.notes);
+        const notes = normalizeText(payload.notes);
         contact.notes = notes ? notes.slice(0, 5000) : null;
     }
 
@@ -284,9 +218,10 @@ const unassignContact = async (contactId) => {
 };
 
 const getAssignableAgents = async ({ page = 1, pageSize = 50 } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 50), 100);
-    const offset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination(
+        { page, pageSize },
+        { defaultPageSize: 50 }
+    );
     const { rows, count } = await User.findAndCountAll({
         where: { isActive: true },
         attributes: ['id', 'username', 'email'],
@@ -297,21 +232,14 @@ const getAssignableAgents = async ({ page = 1, pageSize = 50 } = {}) => {
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
 const getCallsForContact = async (contactId, { page = 1, pageSize = 20, req } = {}) => {
     await getContactById(contactId);
 
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
 
     const { rows, count } = await CallLog.findAndCountAll({
         where: { contactId },
@@ -320,24 +248,11 @@ const getCallsForContact = async (contactId, { page = 1, pageSize = 20, req } = 
         offset,
     });
 
-    rows.forEach(r => {
-        if (r.recordingUrl !== undefined) {
-            if (typeof r.setDataValue === 'function') {
-                r.setDataValue('recordingUrl', getMediaUrl(req, r.recordingUrl));
-            } else {
-                r.recordingUrl = getMediaUrl(req, r.recordingUrl);
-            }
-        }
-    });
+    applyMediaUrlsToAll(req, rows, ['recordingUrl']);
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
@@ -346,34 +261,16 @@ const getCallsForContact = async (contactId, { page = 1, pageSize = 20, req } = 
  */
 const getContactOverview = async (contactId, { period = '30d' } = {}) => {
     const contact = await getContactById(contactId);
-    
-    const safePeriod = ['30d', '60d', '90d', 'overall'].includes(period) ? period : '30d';
-    let periodStart = null;
-    let previousPeriodStart = null;
-    let previousPeriodEnd = null;
-    
-    if (safePeriod !== 'overall') {
-        const days = { '30d': 30, '60d': 60, '90d': 90 }[safePeriod];
-        periodStart = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-        previousPeriodStart = new Date(Date.now() - 2 * days * 24 * 60 * 60 * 1000);
-        previousPeriodEnd = periodStart;
-    }
 
-    const callWhere = (start, end) => {
-        const w = { contactId };
-        if (start && end) {
-            w.startedAt = { [Op.between]: [start, end] };
-        } else if (start) {
-            w.startedAt = { [Op.gte]: start };
-        } else if (end) {
-            w.startedAt = { [Op.lt]: end };
-        }
-        return w;
-    };
+    const { periodStart, previousPeriodStart, previousPeriodEnd } = resolvePeriodRange(period);
+
+    const callWhere = (start, end) => ({ contactId, ...buildDateRangeWhere('startedAt', start, end) });
 
     const totalAttempts = await CallLog.count({ where: callWhere(periodStart, null) });
-    const previousAttempts = safePeriod !== 'overall' ? await CallLog.count({ where: callWhere(previousPeriodStart, previousPeriodEnd) }) : 0;
-    
+    const previousAttempts = previousPeriodStart
+        ? await CallLog.count({ where: callWhere(previousPeriodStart, previousPeriodEnd) })
+        : 0;
+
     const attemptsChangePercent = percentChange(totalAttempts, previousAttempts);
 
     const lastCall = await CallLog.findOne({
@@ -392,20 +289,11 @@ const getContactOverview = async (contactId, { period = '30d' } = {}) => {
 };
 
 /**
- * Calculates percent change.
- */
-const percentChange = (current, previous) => {
-    if (previous === 0 && current === 0) return 0;
-    if (previous === 0) return 100;
-    return parseFloat((((current - previous) / previous) * 100).toFixed(1));
-};
-
-/**
  * Flags a contact as fraudulent.
  */
 const flagFraud = async (contactId, payload) => {
     await getContactById(contactId);
-    const note = normalizeSearch(payload.note);
+    const note = normalizeText(payload.note);
     if (!note) {
         throw new ApiError(400, 'Note is required');
     }
@@ -431,8 +319,8 @@ const flagFraud = async (contactId, payload) => {
  */
 const raiseDispute = async (contactId, payload) => {
     await getContactById(contactId);
-    const disputeType = normalizeSearch(payload.disputeType);
-    const description = normalizeSearch(payload.description);
+    const disputeType = normalizeText(payload.disputeType);
+    const description = normalizeText(payload.description);
     
     if (!disputeType || !description) {
         throw new ApiError(400, 'disputeType and description are required');

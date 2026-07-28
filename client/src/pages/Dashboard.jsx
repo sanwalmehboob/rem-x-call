@@ -4,6 +4,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { connectSocket, disconnectSocket } from '../lib/socket';
+import { subscribePresence } from '../lib/presence';
 import PaginationFooter from '../components/PaginationFooter';
 
 /* ── tiny helpers ─────────────────────────────────────────────── */
@@ -117,34 +118,13 @@ const Dashboard = () => {
     const socket = connectSocket(token);
     if (!socket) return undefined;
 
-    const onConnect = () => setIsSocketConnected(true);
-    const onDisconnect = () => setIsSocketConnected(false);
-    const onOnlineList = (list) => {
-      setOnlineUserIds(new Set((list || []).map(Number)));
-    };
-    const onOnlineStatus = (payload) => {
-      const { userId, online } = payload || {};
-      if (!userId) return;
-      setOnlineUserIds((prev) => {
-        const next = new Set(prev);
-        if (online) next.add(Number(userId));
-        else next.delete(Number(userId));
-        return next;
-      });
-    };
-
-    socket.on('connect', onConnect);
-    socket.on('disconnect', onDisconnect);
-    socket.on('users:online-list', onOnlineList);
-    socket.on('users:online-status', onOnlineStatus);
-    setIsSocketConnected(socket.connected);
-    socket.emit('users:request-online');
+    const unsubscribePresence = subscribePresence(socket, {
+      setConnected: setIsSocketConnected,
+      setOnlineUserIds,
+    });
 
     return () => {
-      socket.off('connect', onConnect);
-      socket.off('disconnect', onDisconnect);
-      socket.off('users:online-list', onOnlineList);
-      socket.off('users:online-status', onOnlineStatus);
+      unsubscribePresence();
       disconnectSocket();
     };
   }, [token]);
