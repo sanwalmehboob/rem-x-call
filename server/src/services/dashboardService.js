@@ -1,61 +1,27 @@
 const { Op, fn, col, literal } = require('sequelize');
 const { CallLog, Contact, User, Company, SubscriptionPlan, Product } = require('../models');
 const { getMediaUrl } = require('../utils/mediaUrl');
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
+const { percentChange, resolvePeriodRange, buildDateRangeWhere } = require('../utils/stats');
+const { buildContactSearchWhere } = require('../utils/searchFilters');
 
-/**
- * Resolve a period string ('7d', '14d', '21d', '30d', '60d', '90d', 'overall') to a Date threshold.
- * Returns null for 'overall' (no date filter).
- */
-const resolvePeriodStart = (period) => {
-    const days = { '7d': 7, '14d': 14, '21d': 21, '30d': 30, '60d': 60, '90d': 90 };
-    const d = days[period];
-    if (!d) return null; // 'overall' or unrecognised
-    return new Date(Date.now() - d * 24 * 60 * 60 * 1000);
-};
-
-/**
- * Calculate percentage change between two counts.
- */
-const percentChange = (current, previous) => {
-    if (previous === 0 && current === 0) return 0;
-    if (previous === 0) return 100;
-    return parseFloat((((current - previous) / previous) * 100).toFixed(1));
-};
+const PRODUCT_OVERVIEW_PERIODS = ['7d', '14d', '21d', '30d', '60d', '90d', 'overall'];
 
 /**
  * GET /dashboard/stats?period=30d
  */
 const getStats = async ({ period = '30d' } = {}) => {
-    const safePeriod = ['30d', '60d', '90d', 'overall'].includes(period) ? period : '30d';
-    const periodStart = resolvePeriodStart(safePeriod);
+    const { period: safePeriod, periodStart, previousPeriodStart, previousPeriodEnd } = resolvePeriodRange(period);
 
-    let previousPeriodStart = null;
-    let previousPeriodEnd = null;
-    if (safePeriod !== 'overall') {
-        const days = { '30d': 30, '60d': 60, '90d': 90 }[safePeriod];
-        previousPeriodStart = new Date(Date.now() - 2 * days * 24 * 60 * 60 * 1000);
-        previousPeriodEnd = periodStart;
-    }
-
-    const callWhere = (start, end) => {
-        const w = {};
-        if (start && end) {
-            w.startedAt = { [Op.between]: [start, end] };
-        } else if (start) {
-            w.startedAt = { [Op.gte]: start };
-        } else if (end) {
-            w.startedAt = { [Op.lt]: end };
-        }
-        return w;
-    };
+    const callWhere = (start, end) => buildDateRangeWhere('startedAt', start, end);
 
     const totalCalls = await CallLog.count({ where: callWhere(periodStart, null) });
-    const previousCalls = safePeriod !== 'overall' ? await CallLog.count({ where: callWhere(previousPeriodStart, previousPeriodEnd) }) : 0;
+    const previousCalls = previousPeriodStart ? await CallLog.count({ where: callWhere(previousPeriodStart, previousPeriodEnd) }) : 0;
 
     const followUps = await CallLog.count({
         where: { ...callWhere(periodStart, null), outcome: 'Follow-up' },
     });
-    const previousFollowUps = safePeriod !== 'overall' ? await CallLog.count({
+    const previousFollowUps = previousPeriodStart ? await CallLog.count({
         where: { ...callWhere(previousPeriodStart, previousPeriodEnd), outcome: 'Follow-up' },
     }) : 0;
 
@@ -92,10 +58,11 @@ const getStats = async ({ period = '30d' } = {}) => {
  * GET /dashboard/recent-calls?page=1&pageSize=5&search=john
  */
 const getRecentCalls = async ({ limit = 5, page = 1, pageSize, search = '', req } = {}) => {
-    const safePage = Math.max(Number(page) || 1, 1);
-    const safePageSize = Math.min(Math.max(Number(pageSize) || Number(limit) || 5, 1), 50);
-    const offset = (safePage - 1) * safePageSize;
-    const q = String(search || '').trim();
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination(
+        { page, pageSize, limit },
+        { defaultPageSize: 5, maxPageSize: 50 }
+    );
+    const q = normalizeText(search);
 
     const contactInclude = {
         model: Contact,
@@ -105,13 +72,7 @@ const getRecentCalls = async ({ limit = 5, page = 1, pageSize, search = '', req 
     };
 
     if (q) {
-        contactInclude.where = {
-            [Op.or]: [
-                { fullName: { [Op.like]: `%${q}%` } },
-                { phone: { [Op.like]: `%${q}%` } },
-                { companyName: { [Op.like]: `%${q}%` } },
-            ],
-        };
+        contactInclude.where = buildContactSearchWhere(q);
     }
 
     const { rows: calls, count } = await CallLog.findAndCountAll({
@@ -149,12 +110,7 @@ const getRecentCalls = async ({ limit = 5, page = 1, pageSize, search = '', req 
 
     return {
         data,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
@@ -164,9 +120,10 @@ const getRecentCalls = async ({ limit = 5, page = 1, pageSize, search = '', req 
  * Returns contacts whose most recent call outcome is "Follow-up" or who have a set followUpDate.
  */
 const getFollowUps = async ({ limit = 10, page = 1, pageSize, req } = {}) => {
-    const safePage = Math.max(Number(page) || 1, 1);
-    const safePageSize = Math.min(Math.max(Number(pageSize) || Number(limit) || 10, 1), 50);
-    const offset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination(
+        { page, pageSize, limit },
+        { defaultPageSize: 10, maxPageSize: 50 }
+    );
 
     const where = {
         [Op.or]: [
@@ -207,19 +164,15 @@ const getFollowUps = async ({ limit = 10, page = 1, pageSize, req } = {}) => {
     return {
         totalFollowUps,
         data,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: totalFollowUps,
-            totalPages: Math.max(1, Math.ceil(totalFollowUps / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: totalFollowUps }),
     };
 };
 
 const getAgentPerformance = async ({ page = 1, limit = 10 } = {}) => {
-    const safePage = Math.max(Number(page) || 1, 1);
-    const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
-    const offset = (safePage - 1) * safeLimit;
+    const { page: safePage, pageSize: safeLimit, offset } = resolvePagination(
+        { page, limit },
+        { defaultPageSize: 10, maxPageSize: 50 }
+    );
 
     // Fetch total count of agents (users with role 'user')
     const totalItems = await User.count({ where: { role: 'user' } });
@@ -287,16 +240,9 @@ const getAgentPerformance = async ({ page = 1, limit = 10 } = {}) => {
  * Returns totalProducts, totalProductsChangePercent, soldProducts, soldProductsChangePercent.
  */
 const getProductOverview = async ({ period = '30d' } = {}) => {
-    const safePeriod = ['7d', '14d', '21d', '30d', '60d', '90d', 'overall'].includes(period) ? period : '30d';
-    const periodStart = resolvePeriodStart(safePeriod);
-
-    let previousPeriodStart = null;
-    let previousPeriodEnd = null;
-    if (safePeriod !== 'overall') {
-        const days = { '7d': 7, '14d': 14, '21d': 21, '30d': 30, '60d': 60, '90d': 90 }[safePeriod];
-        previousPeriodStart = new Date(Date.now() - 2 * days * 24 * 60 * 60 * 1000);
-        previousPeriodEnd = periodStart;
-    }
+    const { periodStart, previousPeriodStart, previousPeriodEnd } = resolvePeriodRange(period, {
+        allowed: PRODUCT_OVERVIEW_PERIODS,
+    });
 
     const totalProducts = await Product.count();
     const currentProductsAdded = periodStart ? await Product.count({

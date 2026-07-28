@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import Logo from '../components/Logo';
+import AuthPageHeader from '../components/AuthPageHeader';
+import PasswordVisibilityToggle from '../components/PasswordVisibilityToggle';
 import { api } from '../lib/api';
 import { getApiErrorMessage } from '../lib/apiError';
 
@@ -52,11 +52,7 @@ const ChangePassword = () => {
 
   return (
     <div className="w-full animate-in fade-in zoom-in duration-300">
-      <div className="text-center mb-10">
-        <Logo />
-        <h1 className="text-[32px] font-[790] leading-[28px] tracking-[-0.04em] text-[#1a1a1a] mb-3 font-['SF_Compact',_system-ui,_sans-serif]">Change Password</h1>
-        <p className="text-[15px] text-gray-500 font-medium">Enter your new password to update.</p>
-      </div>
+      <AuthPageHeader title="Change Password" subtitle="Enter your new password to update." />
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
@@ -70,13 +66,11 @@ const ChangePassword = () => {
                onChange={(e) => setNewPassword(e.target.value)}
              />
              <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-               <button
-                 type="button"
-                 onClick={() => setShowNewPassword(!showNewPassword)}
+               <PasswordVisibilityToggle
+                 visible={showNewPassword}
+                 onToggle={() => setShowNewPassword(!showNewPassword)}
                  className="text-gray-400 hover:text-gray-600 focus:outline-none"
-               >
-                 {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-               </button>
+               />
              </div>
            </div>
         </div>
@@ -92,13 +86,11 @@ const ChangePassword = () => {
                onChange={(e) => setConfirmPassword(e.target.value)}
              />
              <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-               <button
-                 type="button"
-                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+               <PasswordVisibilityToggle
+                 visible={showConfirmPassword}
+                 onToggle={() => setShowConfirmPassword(!showConfirmPassword)}
                  className="text-gray-400 hover:text-gray-600 focus:outline-none"
-               >
-                 {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-               </button>
+               />
              </div>
            </div>
            {error && <p className="mt-1.5 text-xs text-red-500 ml-1 font-medium">{error}</p>}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Mail } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import Logo from '../components/Logo';
+import AuthPageHeader from '../components/AuthPageHeader';
 import { api } from '../lib/api';
 import { getApiErrorMessage } from '../lib/apiError';
 
@@ -31,11 +31,7 @@ const ForgotPassword = () => {
 
   return (
     <div className="w-full animate-in fade-in zoom-in duration-300">
-      <div className="text-center mb-10">
-        <Logo />
-        <h1 className="text-[32px] font-[790] leading-[28px] tracking-[-0.04em] text-[#1a1a1a] mb-3 font-['SF_Compact',_system-ui,_sans-serif]">Forgot Password?</h1>
-        <p className="text-[15px] text-gray-500 font-medium">Enter your email to reset your password</p>
-      </div>
+      <AuthPageHeader title="Forgot Password?" subtitle="Enter your email to reset your password" />
 
       <form onSubmit={handleContinue} className="space-y-6">
         <div>

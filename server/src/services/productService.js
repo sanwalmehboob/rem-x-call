@@ -1,43 +1,31 @@
 const { Op } = require('sequelize');
 const { Product } = require('../models');
 const ApiError = require('../utils/ApiError');
-
-const normalizeSearch = (value) => (typeof value === 'string' ? value.trim() : '');
-const toPositiveInt = (value, fallback) => {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isNaN(parsed) || parsed <= 0) return fallback;
-    return parsed;
-};
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
+const { percentChange, resolvePeriodRange } = require('../utils/stats');
+const { buildLikeOrWhere } = require('../utils/searchFilters');
 
 const getProducts = async ({ search = '', name = '', category = '', status = '', page = 1, pageSize = 20, userId } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
-    
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
+
     const where = {};
     if (userId) {
         where.userId = userId;
     }
 
-    const q = normalizeSearch(search);
-    if (q) {
-        where[Op.or] = [
-            { name: { [Op.like]: `%${q}%` } },
-            { category: { [Op.like]: `%${q}%` } },
-        ];
-    }
+    Object.assign(where, buildLikeOrWhere(['name', 'category'], search));
 
-    const nm = normalizeSearch(name);
+    const nm = normalizeText(name);
     if (nm && nm !== 'All products') {
         where.name = nm;
     }
 
-    const cat = normalizeSearch(category);
+    const cat = normalizeText(category);
     if (cat && cat !== 'All categories') {
         where.category = cat;
     }
 
-    const st = normalizeSearch(status);
+    const st = normalizeText(status);
     if (st && st !== 'All status') {
         where.status = st;
     }
@@ -51,12 +39,7 @@ const getProducts = async ({ search = '', name = '', category = '', status = '',
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
@@ -69,7 +52,7 @@ const getProductById = async (id) => {
 };
 
 const createProduct = async (payload, userId) => {
-    const name = normalizeSearch(payload.name);
+    const name = normalizeText(payload.name);
     if (!name) {
         throw new ApiError(400, 'Product name is required');
     }
@@ -105,7 +88,7 @@ const updateProduct = async (id, payload, userId) => {
     }
 
     if (payload.name !== undefined) {
-        const name = normalizeSearch(payload.name);
+        const name = normalizeText(payload.name);
         if (!name) throw new ApiError(400, 'Product name cannot be empty');
         product.name = name;
     }
@@ -160,9 +143,7 @@ const deleteProduct = async (id, userId) => {
 };
 
 const getOutOfStockProducts = async ({ page = 1, pageSize = 20, userId } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
 
     const where = { qty: 0 };
     if (userId) {
@@ -178,26 +159,12 @@ const getOutOfStockProducts = async ({ page = 1, pageSize = 20, userId } = {}) =
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
 const getProductStats = async ({ period = '30d' } = {}) => {
-    const safePeriod = ['30d', '60d', '90d', 'overall'].includes(period) ? period : '30d';
-    const days = { '30d': 30, '60d': 60, '90d': 90 }[safePeriod] || 30;
-    const periodStart = safePeriod !== 'overall' ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : null;
-
-    let previousPeriodStart = null;
-    let previousPeriodEnd = null;
-    if (safePeriod !== 'overall') {
-        previousPeriodStart = new Date(Date.now() - 2 * days * 24 * 60 * 60 * 1000);
-        previousPeriodEnd = periodStart;
-    }
+    const { periodStart, previousPeriodStart, previousPeriodEnd } = resolvePeriodRange(period);
 
     const totalProducts = await Product.count();
     const currentProductsAdded = periodStart ? await Product.count({
@@ -227,12 +194,6 @@ const getProductStats = async ({ period = '30d' } = {}) => {
         soldProducts,
         soldProductsChangePercent,
     };
-};
-
-const percentChange = (current, previous) => {
-    if (previous === 0 && current === 0) return 0;
-    if (previous === 0) return 100;
-    return parseFloat((((current - previous) / previous) * 100).toFixed(1));
 };
 
 module.exports = {

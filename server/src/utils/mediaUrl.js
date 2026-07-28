@@ -28,6 +28,37 @@ const getMediaUrl = (req, filePath) => {
     return `${protocol}://${finalHost}${normalizedPath}`;
 };
 
+/**
+ * Rewrites media fields on a record in place, working for both Sequelize
+ * instances (via setDataValue) and plain objects.
+ *
+ * @param {Object} req - Express request object
+ * @param {Object} record - Sequelize instance or plain object (nullish is ignored)
+ * @param {string[]} fields - Field names holding relative media paths
+ * @returns {Object} the same record
+ */
+const applyMediaUrls = (req, record, fields) => {
+    if (!record) return record;
+    fields.forEach((field) => {
+        if (record[field] === undefined) return;
+        const url = getMediaUrl(req, record[field]);
+        if (typeof record.setDataValue === 'function') {
+            record.setDataValue(field, url);
+        } else {
+            record[field] = url;
+        }
+    });
+    return record;
+};
+
+/** `applyMediaUrls` over a list of records. */
+const applyMediaUrlsToAll = (req, records, fields) => {
+    (records || []).forEach((record) => applyMediaUrls(req, record, fields));
+    return records;
+};
+
 module.exports = {
     getMediaUrl,
+    applyMediaUrls,
+    applyMediaUrlsToAll,
 };

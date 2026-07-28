@@ -1,29 +1,13 @@
 const { Op } = require('sequelize');
 const { Company, Message, User } = require('../models');
 const ApiError = require('../utils/ApiError');
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
+const { buildCompanySearchWhere } = require('./companySearchService');
+const { getMediaUrl } = require('../utils/mediaUrl');
 
 const MESSAGE_STATUSES = new Set(['pending', 'sent', 'delivered', 'read', 'failed']);
 /** Count as unread for badges until explicitly read (excludes failed deliveries). */
 const UNREAD_STATUSES = ['pending', 'sent', 'delivered'];
-
-const companyIdsMatchingAgentSearch = async (trimmed) => {
-    if (!trimmed) return [];
-    const agentRows = await User.findAll({
-        where: {
-            role: 'user',
-            companyId: { [Op.ne]: null },
-            [Op.or]: [
-                { username: { [Op.like]: `%${trimmed}%` } },
-                { email: { [Op.like]: `%${trimmed}%` } },
-                { firstName: { [Op.like]: `%${trimmed}%` } },
-                { lastName: { [Op.like]: `%${trimmed}%` } },
-            ],
-        },
-        attributes: ['companyId'],
-        raw: true,
-    });
-    return [...new Set(agentRows.map((r) => r.companyId).filter(Boolean))];
-};
 
 const MESSAGE_INCLUDE = [
     {
@@ -33,21 +17,6 @@ const MESSAGE_INCLUDE = [
         required: true,
     },
 ];
-
-const normalizeValue = (value) => (typeof value === 'string' ? value.trim() : '');
-
-const toSafeInteger = (value, fallback) => {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isNaN(parsed) || parsed < 0) {
-        return fallback;
-    }
-    return parsed;
-};
-const toPositiveInt = (value, fallback) => {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isNaN(parsed) || parsed <= 0) return fallback;
-    return parsed;
-};
 
 const parseCompanyId = (value) => {
     const parsed = Number.parseInt(value, 10);
@@ -121,9 +90,10 @@ const getMessageByIdWithSender = async (messageId) => {
 
 const getMessages = async ({ user, companyId: queryCompanyId, limit = 50, offset = 0, page, pageSize } = {}) => {
     const companyId = resolveCompanyIdForRead(user, queryCompanyId);
-    const safePageSize = Math.min(toPositiveInt(pageSize || limit, 50), 100);
-    const safePage = toPositiveInt(page, Math.floor(toSafeInteger(offset, 0) / safePageSize) + 1);
-    const safeOffset = (safePage - 1) * safePageSize;
+    const { page: safePage, pageSize: safePageSize, offset: safeOffset } = resolvePagination(
+        { page, pageSize, limit, offset },
+        { defaultPageSize: 50 }
+    );
 
     const { rows, count } = await Message.findAndCountAll({
         where: { companyId },
@@ -137,30 +107,14 @@ const getMessages = async ({ user, companyId: queryCompanyId, limit = 50, offset
     });
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
 const listConversationsForAdmin = async ({ q, page = 1, pageSize = 20 } = {}) => {
-    const trimmed = normalizeValue(q);
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
-    let where;
-    if (trimmed) {
-        const agentCompanyIds = await companyIdsMatchingAgentSearch(trimmed);
-        where = {
-            [Op.or]: [
-                { name: { [Op.like]: `%${trimmed}%` } },
-                ...(agentCompanyIds.length ? [{ id: { [Op.in]: agentCompanyIds } }] : []),
-            ],
-        };
-    }
+    const trimmed = normalizeText(q);
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
+    const where = await buildCompanySearchWhere(trimmed);
 
     const sequelize = Company.sequelize;
     const { rows: companies, count } = await Company.findAndCountAll({
@@ -220,12 +174,7 @@ const listConversationsForAdmin = async ({ q, page = 1, pageSize = 20 } = {}) =>
 
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
@@ -233,7 +182,7 @@ const createMessage = async (payload = {}, user) => {
     const companyId = resolveCompanyIdForWrite(user, payload.companyId);
     await assertCanAccessCompany(user, companyId);
 
-    const content = normalizeValue(payload.content);
+    const content = normalizeText(payload.content);
     const attachmentUrl = payload.attachmentUrl ? String(payload.attachmentUrl).trim().slice(0, 2048) : null;
     const attachmentOriginalName = payload.attachmentOriginalName
         ? String(payload.attachmentOriginalName).trim().slice(0, 255)
@@ -261,48 +210,26 @@ const createMessage = async (payload = {}, user) => {
     // Send push notification trigger asynchronously
     try {
         const notificationService = require('./notificationService');
-        if (user.role === 'admin') {
-            // Admin sent message to Agent
-            const recipientAgent = await User.findOne({
-                where: { companyId, role: 'user' },
+        const sentByAdmin = user.role === 'admin';
+        const recipient = sentByAdmin
+            ? await User.findOne({ where: { companyId, role: 'user' } })
+            : await User.findOne({ where: { role: 'admin' }, order: [['id', 'ASC']] });
+        if (recipient) {
+            const senderName = (user.firstName && user.lastName)
+                ? `${user.firstName} ${user.lastName}`.trim()
+                : user.username;
+            await notificationService.createNotification({
+                userId: recipient.id,
+                title: sentByAdmin ? 'New Message from Admin' : `New Message from ${senderName}`,
+                body: content || 'Sent an attachment',
+                type: 'chat',
+                senderAvatarUrl: user.profileImageUrl,
+                dataPayload: {
+                    companyId: String(companyId),
+                    messageId: String(created.id),
+                    senderId: String(user.id),
+                },
             });
-            if (recipientAgent) {
-                await notificationService.createNotification({
-                    userId: recipientAgent.id,
-                    title: 'New Message from Admin',
-                    body: content || 'Sent an attachment',
-                    type: 'chat',
-                    senderAvatarUrl: user.profileImageUrl,
-                    dataPayload: {
-                        companyId: String(companyId),
-                        messageId: String(created.id),
-                        senderId: String(user.id),
-                    },
-                });
-            }
-        } else {
-            // Agent sent message to Admin
-            const recipientAdmin = await User.findOne({
-                where: { role: 'admin' },
-                order: [['id', 'ASC']],
-            });
-            if (recipientAdmin) {
-                const senderName = (user.firstName && user.lastName)
-                    ? `${user.firstName} ${user.lastName}`.trim()
-                    : user.username;
-                await notificationService.createNotification({
-                    userId: recipientAdmin.id,
-                    title: `New Message from ${senderName}`,
-                    body: content || 'Sent an attachment',
-                    type: 'chat',
-                    senderAvatarUrl: user.profileImageUrl,
-                    dataPayload: {
-                        companyId: String(companyId),
-                        messageId: String(created.id),
-                        senderId: String(user.id),
-                    },
-                });
-            }
         }
     } catch (pushError) {
         const logger = require('../utils/logger');
@@ -344,8 +271,32 @@ const updateMessageStatus = async (messageId, status, user) => {
     return getMessageByIdWithSender(message.id);
 };
 
+const PEER_ATTRIBUTES = ['id', 'username', 'email', 'role', 'firstName', 'lastName', 'profileImageUrl'];
+
+/** Chat-thread shape for the user on the other side of the conversation. */
+const shapePeer = (peerInstance, req) => {
+    const peerObj = peerInstance.toJSON();
+    const name = (peerObj.firstName && peerObj.lastName)
+        ? `${peerObj.firstName} ${peerObj.lastName}`.trim()
+        : peerObj.username;
+    return {
+        ...peerObj,
+        peerId: peerObj.id,
+        peerName: name,
+        peerAvatarUrl: getMediaUrl(req, peerObj.profileImageUrl),
+    };
+};
+
+/** Fallback peer used when no counterpart account exists yet. */
+const placeholderPeer = (label) => ({
+    username: label,
+    email: null,
+    peerId: null,
+    peerName: label,
+    peerAvatarUrl: null,
+});
+
 const getPeerForThread = async (user, queryCompanyId, req) => {
-    const { getMediaUrl } = require('../utils/mediaUrl');
     if (user.role === 'admin') {
         const companyId = parseCompanyId(queryCompanyId);
         if (!companyId) {
@@ -354,28 +305,11 @@ const getPeerForThread = async (user, queryCompanyId, req) => {
         await assertCanAccessCompany(user, companyId);
         const agent = await User.findOne({
             where: { companyId, role: 'user' },
-            attributes: ['id', 'username', 'email', 'role', 'firstName', 'lastName', 'profileImageUrl'],
+            attributes: PEER_ATTRIBUTES,
             order: [['id', 'ASC']],
         });
-        
-        if (agent) {
-            const peerObj = agent.toJSON();
-            const name = (peerObj.firstName && peerObj.lastName) ? `${peerObj.firstName} ${peerObj.lastName}`.trim() : peerObj.username;
-            return {
-                ...peerObj,
-                peerId: peerObj.id,
-                peerName: name,
-                peerAvatarUrl: getMediaUrl(req, peerObj.profileImageUrl),
-            };
-        }
-        
-        return {
-            username: 'Agent',
-            email: null,
-            peerId: null,
-            peerName: 'Agent',
-            peerAvatarUrl: null,
-        };
+
+        return agent ? shapePeer(agent, req) : placeholderPeer('Agent');
     }
 
     if (!user.companyId) {
@@ -384,28 +318,11 @@ const getPeerForThread = async (user, queryCompanyId, req) => {
 
     const admin = await User.findOne({
         where: { role: 'admin' },
-        attributes: ['id', 'username', 'email', 'role', 'firstName', 'lastName', 'profileImageUrl'],
+        attributes: PEER_ATTRIBUTES,
         order: [['id', 'ASC']],
     });
 
-    if (admin) {
-        const peerObj = admin.toJSON();
-        const name = (peerObj.firstName && peerObj.lastName) ? `${peerObj.firstName} ${peerObj.lastName}`.trim() : peerObj.username;
-        return {
-            ...peerObj,
-            peerId: peerObj.id,
-            peerName: name,
-            peerAvatarUrl: getMediaUrl(req, peerObj.profileImageUrl),
-        };
-    }
-
-    return {
-        username: 'Admin',
-        email: null,
-        peerId: null,
-        peerName: 'Admin',
-        peerAvatarUrl: null,
-    };
+    return admin ? shapePeer(admin, req) : placeholderPeer('Admin');
 };
 
 const getUnreadMessageCount = async (user) => {
@@ -423,6 +340,7 @@ const getUnreadMessageCount = async (user) => {
 };
 
 module.exports = {
+    MESSAGE_INCLUDE,
     getMessages,
     listConversationsForAdmin,
     createMessage,

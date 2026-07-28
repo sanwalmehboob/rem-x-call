@@ -1,18 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Upload } from 'lucide-react';
+import { Upload } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-
-const NAME_PATTERN = /^[A-Za-z][A-Za-z\s'-]{1,63}$/;
-
-const validateName = (value, label) => {
-  const trimmed = value.trim();
-  if (!trimmed) return `${label} is required.`;
-  if (trimmed.length < 2) return `${label} must be at least 2 characters.`;
-  if (trimmed.length > 64) return `${label} must be 64 characters or less.`;
-  if (!NAME_PATTERN.test(trimmed)) return `${label} can only include letters, spaces, apostrophes, and hyphens.`;
-  return '';
-};
+import { validateName } from '../lib/validation';
+import PasswordVisibilityToggle from '../components/PasswordVisibilityToggle';
 
 const Settings = () => {
   const { user, refreshMe } = useAuth();
@@ -282,15 +273,7 @@ const Settings = () => {
                   placeholder="Enter new password"
                   className="w-full rounded-xl border border-gray-200 bg-[#f8f9fb] py-3.5 pl-4 pr-12 text-[14px] font-semibold text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-[#7ae230]"
                 />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 transition-colors hover:text-gray-900"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                <PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />
               </div>
               <p className="mt-2 text-[12px] font-medium text-gray-400">Leave blank to keep your current password.</p>
             </div>

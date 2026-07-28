@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useSearchQueryParam } from '../hooks/useSearchQueryParam';
 import { 
   Search, Download, Upload, Plus, MoreVertical, Edit2, Trash2, Mail, Phone, Calendar, 
   Link as LinkIcon, Building2, UserX, Users, Eye, Play, X, Pause, ChevronDown, UserPlus
@@ -8,6 +9,7 @@ import {
 import { api } from '../lib/api';
 import { countries } from 'countries-list';
 import PaginationFooter from '../components/PaginationFooter';
+import { getPlaceholderAvatarUrl } from '../lib/user';
 
 const EMPTY_NEW_CONTACT_FORM = {
   fullName: '',
@@ -88,22 +90,8 @@ const parseCsvLine = (line) => {
 const Contacts = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const qRaw = searchParams.get('q') ?? '';
+  const [qRaw, setListQuery, searchParams] = useSearchQueryParam();
   const debouncedSearch = useDebouncedValue(qRaw, 300);
-
-  const setListQuery = (value) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        const v = String(value ?? '');
-        if (v.trim()) next.set('q', v);
-        else next.delete('q');
-        return next;
-      },
-      { replace: true }
-    );
-  };
 
   const currentTab = location.pathname.split('/').pop() || 'unassigned';
 
@@ -765,7 +753,7 @@ const Contacts = () => {
                   <td className="p-4 text-[13px] font-bold text-gray-600">{contact.phone}</td>
                   <td className="p-4">
                     <div className="flex items-center gap-2">
-                       <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(contact.companyName || 'CN')}&background=f4f5f7`} alt={contact.companyName} className="w-5 h-5 rounded-sm object-cover" />
+                       <img src={getPlaceholderAvatarUrl(contact.companyName || 'CN')} alt={contact.companyName} className="w-5 h-5 rounded-sm object-cover" />
                        <span className="text-[13px] font-bold text-gray-700">{contact.companyName}</span>
                     </div>
                   </td>

@@ -1,6 +1,7 @@
 const { Op } = require('sequelize');
 const { SubscriptionPlan } = require('../models');
 const ApiError = require('../utils/ApiError');
+const { normalizeText, resolvePagination, buildPaginationMeta } = require('../utils/pagination');
 
 const toBool = (v, fallback = false) => {
     if (v === undefined || v === null) return fallback;
@@ -8,17 +9,9 @@ const toBool = (v, fallback = false) => {
     return Boolean(v);
 };
 
-const toPositiveInt = (value, fallback) => {
-    const parsed = Number.parseInt(value, 10);
-    if (Number.isNaN(parsed) || parsed <= 0) return fallback;
-    return parsed;
-};
-
 const listPlans = async ({ activeOnly = false, page = 1, pageSize = 20, q = '' } = {}) => {
-    const safePage = toPositiveInt(page, 1);
-    const safePageSize = Math.min(toPositiveInt(pageSize, 20), 100);
-    const offset = (safePage - 1) * safePageSize;
-    const trimmed = String(q || '').trim();
+    const { page: safePage, pageSize: safePageSize, offset } = resolvePagination({ page, pageSize });
+    const trimmed = normalizeText(q);
     const clauses = [];
     if (activeOnly) clauses.push({ isActive: true });
     if (trimmed) clauses.push({ name: { [Op.like]: `%${trimmed}%` } });
@@ -35,12 +28,7 @@ const listPlans = async ({ activeOnly = false, page = 1, pageSize = 20, q = '' }
     });
     return {
         items: rows,
-        pagination: {
-            page: safePage,
-            pageSize: safePageSize,
-            totalItems: count,
-            totalPages: Math.max(1, Math.ceil(count / safePageSize)),
-        },
+        pagination: buildPaginationMeta({ page: safePage, pageSize: safePageSize, totalItems: count }),
     };
 };
 
@@ -53,7 +41,7 @@ const getPlanById = async (id) => {
 };
 
 const createPlan = async (payload) => {
-    const name = String(payload.name || '').trim();
+    const name = normalizeText(payload.name);
     if (!name) {
         throw new ApiError(400, 'Plan name is required');
     }
@@ -101,7 +89,7 @@ const updatePlan = async (id, payload) => {
         }
     }
     if (payload.name !== undefined) {
-        plan.name = String(payload.name).trim();
+        plan.name = normalizeText(payload.name);
     }
     await plan.save();
     return plan;

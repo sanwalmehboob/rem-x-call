@@ -12,23 +12,23 @@ function parseOriginList() {
         .filter(Boolean);
 }
 
-function expressCorsOptions() {
+/**
+ * `origin` option for the configured allow-list: `true` (reflect any origin)
+ * when unset, otherwise a validator accepting same-origin and listed origins.
+ */
+function originOption() {
     const list = parseOriginList();
-    if (list.length === 0) {
-        return {
-            origin: true,
-            credentials: true,
-            methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-            allowedHeaders: ['Content-Type', 'Authorization'],
-            optionsSuccessStatus: 204,
-        };
-    }
+    if (list.length === 0) return true;
+    return (origin, cb) => {
+        if (!origin) return cb(null, true);
+        if (list.includes(origin)) return cb(null, true);
+        cb(null, false);
+    };
+}
+
+function expressCorsOptions() {
     return {
-        origin: (origin, cb) => {
-            if (!origin) return cb(null, true);
-            if (list.includes(origin)) return cb(null, true);
-            cb(null, false);
-        },
+        origin: originOption(),
         credentials: true,
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
         allowedHeaders: ['Content-Type', 'Authorization'],
@@ -38,20 +38,8 @@ function expressCorsOptions() {
 
 /** Socket.IO expects cors.origin compatible with credentials when needed */
 function socketIoCors() {
-    const list = parseOriginList();
-    if (list.length === 0) {
-        return {
-            origin: true,
-            credentials: true,
-            methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS', 'HEAD'],
-        };
-    }
     return {
-        origin: (origin, cb) => {
-            if (!origin) return cb(null, true);
-            if (list.includes(origin)) return cb(null, true);
-            cb(null, false);
-        },
+        origin: originOption(),
         credentials: true,
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS', 'HEAD'],
     };

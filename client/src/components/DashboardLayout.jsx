@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import React, { useCallback, useRef, useState } from 'react';
+import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { useUnreadMessageCount } from '../hooks/useUnreadMessageCount';
 import { useNotifications } from '../hooks/useNotifications';
 import {
@@ -8,6 +8,9 @@ import {
 } from 'lucide-react';
 import InboxPanel from './InboxPanel';
 import { useAuth } from '../context/AuthContext';
+import { useClickOutside } from '../hooks/useClickOutside';
+import { useLogout } from '../hooks/useLogout';
+import { getUserAvatarUrl, getUserDisplayName } from '../lib/user';
 
 // A local Logo variation specifically for the dashboard (horizontal layout with text)
 const DashboardLogo = () => (
@@ -16,11 +19,6 @@ const DashboardLogo = () => (
     <span className="font-display font-[900] text-[24px] tracking-[-0.03em] text-[#1a1a1a]">RemXCall</span>
   </div>
 );
-
-const getUserDisplayName = (user) => {
-  const fullName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim();
-  return fullName || user?.username || user?.email || 'Admin';
-};
 
 const navLinks = [
   { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
@@ -58,15 +56,13 @@ const DashboardLayout = () => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState({ 'Contact Management': true });
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const profileMenuRef = useRef(null);
   const location = useLocation();
-  const navigate = useNavigate();
-  const { logout, user } = useAuth();
+  const { user } = useAuth();
+  const { handleLogout, isLoggingOut } = useLogout();
 
-  const headerAvatarSrc =
-    user?.profileImageUrl ||
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.username || user?.email || 'User')}&background=e5e7eb&color=374151&size=128`;
+  const headerAvatarSrc = getUserAvatarUrl(user);
+  const displayName = getUserDisplayName(user, 'Admin');
 
   // Find current nav for header. Check subLinks if present.
   let currentNav = navLinks.find((link) => link.path && location.pathname.startsWith(link.path));
@@ -90,25 +86,8 @@ const DashboardLayout = () => {
     setExpandedMenus(prev => ({ ...prev, [menuName]: !prev[menuName] }));
   };
 
-  const handleLogout = async () => {
-    setIsLoggingOut(true);
-    try {
-      await logout();
-      navigate('/login', { replace: true });
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!isProfileMenuOpen) return undefined;
-    const onPointerDown = (event) => {
-      if (profileMenuRef.current?.contains(event.target)) return;
-      setIsProfileMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [isProfileMenuOpen]);
+  const closeProfileMenu = useCallback(() => setIsProfileMenuOpen(false), []);
+  useClickOutside(profileMenuRef, closeProfileMenu, isProfileMenuOpen);
 
   return (
     <div className="flex h-screen h-dvh min-h-0 w-full bg-[#f4f5f7] font-['Inter',_system-ui,_sans-serif] overflow-hidden relative">
@@ -247,7 +226,7 @@ const DashboardLayout = () => {
           {isProfileMenuOpen && (
             <div className="mb-3 overflow-hidden rounded-xl bg-white text-gray-900 shadow-xl shadow-black/10 ring-1 ring-black/10">
               <div className="border-b border-gray-100 px-4 py-3">
-                <p className="truncate text-[14px] font-bold leading-tight">{getUserDisplayName(user)}</p>
+                <p className="truncate text-[14px] font-bold leading-tight">{displayName}</p>
                 <p className="truncate text-[12px] font-medium text-gray-500">{user?.email || 'No email'}</p>
               </div>
               <NavLink
@@ -283,7 +262,7 @@ const DashboardLayout = () => {
               key={user?.profileImageUrl || user?.id || 'avatar-sidebar'}
             />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[14px] font-bold leading-tight">{getUserDisplayName(user)}</p>
+              <p className="truncate text-[14px] font-bold leading-tight">{displayName}</p>
               <p className="truncate text-[12px] font-medium text-gray-500">{user?.email || 'No email'}</p>
             </div>
             <ChevronDown

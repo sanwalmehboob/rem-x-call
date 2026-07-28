@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useSearchQueryParam } from '../hooks/useSearchQueryParam';
 import { api } from '../lib/api';
 import { countries } from 'countries-list';
 import PaginationFooter from '../components/PaginationFooter';
+import { getPlaceholderAvatarUrl } from '../lib/user';
 import { 
   Search, Plus, MoreVertical, UserX, Trash2, 
   ChevronLeft, Upload, Phone, Calendar, User, Landmark, CreditCard, Clock, ArrowUpRight, Check, ChevronDown, Eye, CircleX, PencilLine, Ban, KeyRound
@@ -495,22 +497,8 @@ export default function CompanyManagement() {
   const { tabId } = useParams();
   const currentTab = tabId || 'all';
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const qRaw = searchParams.get('q') ?? '';
+  const [qRaw, setListQuery, searchParams] = useSearchQueryParam();
   const debouncedQ = useDebouncedValue(qRaw, 300);
-
-  const setListQuery = (value) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        const v = String(value ?? '');
-        if (v.trim()) next.set('q', v);
-        else next.delete('q');
-        return next;
-      },
-      { replace: true }
-    );
-  };
 
   const [apiCompanies, setApiCompanies] = useState([]);
   const [subscriptionPlans, setSubscriptionPlans] = useState([]);
@@ -646,7 +634,7 @@ export default function CompanyManagement() {
     assigned: '—',
     status: c.subscriptionStatus || (c.inviteStatus === 'pending' ? 'pending' : 'active'),
     declined: '—',
-    logo: c.whiteLabelLogoUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name || 'Co')}&background=f4f5f7`,
+    logo: c.whiteLabelLogoUrl || getPlaceholderAvatarUrl(c.name || 'Co'),
     companyId: c.id,
     createdAt: c.createdAt,
     inviteStatus: c.inviteStatus,
