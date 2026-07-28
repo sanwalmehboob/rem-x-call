@@ -15,9 +15,11 @@ function parseOriginList() {
 function expressCorsOptions() {
     const list = parseOriginList();
     if (list.length === 0) {
+        // No allowlist configured: reflect the request Origin but never with credentials,
+        // so a hostile site cannot ride along on a browser session.
         return {
             origin: true,
-            credentials: true,
+            credentials: false,
             methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
             allowedHeaders: ['Content-Type', 'Authorization'],
             optionsSuccessStatus: 204,
@@ -42,7 +44,7 @@ function socketIoCors() {
     if (list.length === 0) {
         return {
             origin: true,
-            credentials: true,
+            credentials: false,
             methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS', 'HEAD'],
         };
     }

@@ -29,7 +29,27 @@ describe('User Service', () => {
 
             const result = await userService.createUser(newUser);
             expect(result).toEqual(newUser);
-            expect(User.create).toHaveBeenCalledWith(newUser);
+            expect(User.create).toHaveBeenCalledWith(expect.objectContaining(newUser));
+        });
+
+        it('should ignore privileged fields supplied by the caller', async () => {
+            User.findOne.mockResolvedValue(null);
+            User.create.mockResolvedValue(newUser);
+
+            await userService.createUser({ ...newUser, role: 'admin', companyId: 7, isActive: false });
+
+            expect(User.create).toHaveBeenCalledWith(
+                expect.not.objectContaining({ role: 'admin', companyId: 7, isActive: false })
+            );
+        });
+
+        it('should assign the role provided by trusted callers', async () => {
+            User.findOne.mockResolvedValue(null);
+            User.create.mockResolvedValue(newUser);
+
+            await userService.createUser(newUser, { role: 'admin' });
+
+            expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'admin' }));
         });
 
         it('should throw an error if email is already taken', async () => {

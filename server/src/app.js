@@ -13,10 +13,23 @@ const routes = require('./routes');
 
 const app = express();
 
+// Behind the nginx reverse proxy: needed for correct client IPs in logs and rate limits.
+app.set('trust proxy', 1);
+
 app.use(cors(expressCorsOptions()));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ limit: '2mb', extended: true }));
+app.use(
+    '/uploads',
+    express.static(path.join(__dirname, '..', 'uploads'), {
+        dotfiles: 'deny',
+        index: false,
+        setHeaders: (res) => {
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        },
+    })
+);
 app.use(
     helmet({
         crossOriginResourcePolicy: { policy: 'cross-origin' },
