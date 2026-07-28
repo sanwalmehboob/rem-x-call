@@ -94,19 +94,14 @@ const bootstrapFirstAdmin = catchAsync(async (req, res) => {
         throw new ApiError(400, 'username, email, and password are required');
     }
 
-    const user = await userService.createUser({
-        email,
-        password,
-        username,
-        role: 'admin',
-    });
+    const user = await userService.createUser({ email, password, username }, { role: 'admin' });
     const tokens = await tokenService.generateAuthTokens(user, getSessionMetaFromRequest(req));
     const full = await loadUserWithCompany(user.id);
     res.status(201).send({ user: formatUserResponse(req, full), tokens });
 });
 
 const register = catchAsync(async (req, res) => {
-    const user = await userService.createUser(req.body);
+    const user = await userService.createUser(req.body, { role: 'user' });
     const tokens = await tokenService.generateAuthTokens(user, getSessionMetaFromRequest(req));
     const full = await loadUserWithCompany(user.id);
     res.status(201).send({ user: formatUserResponse(req, full), tokens });

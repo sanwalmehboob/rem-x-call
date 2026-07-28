@@ -54,6 +54,9 @@ const socketAuth = async (socket, next) => {
         if (!userId || !tokenId) {
             return next(new Error('Unauthorized'));
         }
+        if (payload.tokenType && payload.tokenType !== 'access') {
+            return next(new Error('Unauthorized'));
+        }
 
         const revoked = await RevokedToken.findOne({ where: { jti: tokenId } });
         if (revoked) {

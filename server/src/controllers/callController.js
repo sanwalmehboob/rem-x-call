@@ -2,6 +2,7 @@ const http = require('http');
 const catchAsync = require('../utils/catchAsync');
 const ApiError = require('../utils/ApiError');
 const { Contact, CallLog } = require('../models');
+const logger = require('../utils/logger');
 
 /**
  * POST /v1/calls/initiate
@@ -31,16 +32,23 @@ const initiateCall = catchAsync(async (req, res) => {
         throw new ApiError(400, 'Invalid phone number format');
     }
 
-    // Determine agent extension (defaulting to 1001)
-    const callerId = sipExtension || req.user.sipExtension || '1001';
+    // Determine agent extension (defaulting to 1001). Digits only: the value is
+    // interpolated into the AMI query string, so anything else could inject parameters.
+    const requestedCallerId = String(sipExtension || req.user.sipExtension || '1001');
+    if (!/^[0-9]{1,32}$/.test(requestedCallerId)) {
+        throw new ApiError(400, 'Invalid caller extension');
+    }
+    const callerId = requestedCallerId;
 
     // Load config parameters
     const amiIp = process.env.VOIP_AMI_IP || '84.247.182.13';
     const trunk = process.env.VOIP_AMI_TRUNK || '229224203';
 
-    const amiUrl = `http://${amiIp}/webrtc_sip/api/ami.php?action=originate&channel=SIP/${trunk}/${cleanNumber}&exten=${cleanNumber}&context=default&callerid=${callerId}`;
+    const amiUrl = `http://${amiIp}/webrtc_sip/api/ami.php?action=originate&channel=SIP/${encodeURIComponent(
+        trunk
+    )}/${cleanNumber}&exten=${cleanNumber}&context=default&callerid=${callerId}`;
 
-    console.log(`[Call Initiate] Requesting Asterisk AMI: ${amiUrl}`);
+    logger.info(`[Call Initiate] Requesting Asterisk AMI for extension ${callerId}`);
 
     // Perform HTTP GET request to the dialer server
     http.get(amiUrl, (amiRes) => {
@@ -67,7 +75,7 @@ const initiateCall = catchAsync(async (req, res) => {
             });
         });
     }).on('error', (err) => {
-        console.error('[Call Initiate] Asterisk request error:', err);
+        logger.error(`[Call Initiate] Asterisk request error: ${err.message}`);
         res.status(502).send({
             success: false,
             message: 'VoIP dialer server request failed',

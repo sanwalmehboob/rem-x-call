@@ -177,4 +177,31 @@ const config = convict({
 // Perform validation
 config.validate({ allowed: 'warn' });
 
+// Insecure defaults are convenient in development but must never reach production.
+if (config.get('env') === 'production') {
+    const insecure = [
+        ['JWT_SECRET', 'jwt.secret', 'super-secret'],
+        ['JWT_REFRESH_SECRET', 'jwt.refreshSecret', 'super-refresh-secret'],
+        ['DB_PASS', 'db.password', 'password'],
+    ]
+        .filter(([, key, weakDefault]) => {
+            const value = String(config.get(key) || '');
+            return !value || value === weakDefault;
+        })
+        .map(([envName]) => envName);
+
+    if (config.get('jwt.secret') === config.get('jwt.refreshSecret')) {
+        insecure.push('JWT_SECRET/JWT_REFRESH_SECRET (must differ)');
+    }
+    if (!config.get('cors.origins').trim()) {
+        insecure.push('CORS_ORIGINS');
+    }
+
+    if (insecure.length > 0) {
+        throw new Error(
+            `Refusing to start in production with missing/insecure configuration: ${insecure.join(', ')}`
+        );
+    }
+}
+
 module.exports = config;

@@ -11,19 +11,34 @@ const optionalString = (value, maxLen) => {
 
 const normalizeEmail = (email) => trim(email).toLowerCase();
 
+const ROLES = new Set(['admin', 'user']);
+
 /**
- * Create a user
+ * Create a user. Only whitelisted attributes are persisted; privileged fields
+ * (role, companyId, isActive) can never come from a request body.
  * @param {Object} userBody
+ * @param {Object} [options]
+ * @param {'admin'|'user'} [options.role] Role assigned by trusted server-side callers
  * @returns {Promise<User>}
  */
-const createUser = async (userBody) => {
+const createUser = async (userBody, { role } = {}) => {
     const email = normalizeEmail(userBody.email);
     const username = trim(userBody.username);
+    const password = userBody.password != null ? String(userBody.password) : '';
     if (!email) {
         throw new ApiError(400, 'Email is required');
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new ApiError(400, 'Invalid email');
+    }
     if (!username) {
         throw new ApiError(400, 'Username is required');
+    }
+    if (password.length < 8 || password.length > 100) {
+        throw new ApiError(400, 'Password must be between 8 and 100 characters');
+    }
+    if (role !== undefined && !ROLES.has(role)) {
+        throw new ApiError(400, 'Invalid role');
     }
     if (await User.findOne({ where: { email } })) {
         throw new ApiError(400, 'Email already taken');
@@ -32,9 +47,13 @@ const createUser = async (userBody) => {
         throw new ApiError(400, 'Username already taken');
     }
     return User.create({
-        ...userBody,
         email,
         username,
+        password,
+        firstName: optionalString(userBody.firstName, 64),
+        lastName: optionalString(userBody.lastName, 64),
+        phone: optionalString(userBody.phone, 32),
+        ...(role !== undefined ? { role } : {}),
     });
 };
 
@@ -111,6 +130,9 @@ const updateMyProfile = async (user, body) => {
 
     if (body.profileImageUrl !== undefined) {
         const url = trim(body.profileImageUrl);
+        if (url && !/^(https?:\/\/|\/)/i.test(url)) {
+            throw new ApiError(400, 'Invalid profile image URL');
+        }
         updates.profileImageUrl = url ? url.slice(0, 2048) : null;
     }
 
@@ -120,7 +142,10 @@ const updateMyProfile = async (user, body) => {
         if (newPassword.length < 8 || newPassword.length > 100) {
             throw new ApiError(400, 'New password must be between 8 and 100 characters');
         }
-        if (currentPassword && !(await user.isPasswordMatch(currentPassword))) {
+        if (!currentPassword) {
+            throw new ApiError(400, 'Current password is required to change the password');
+        }
+        if (!(await user.isPasswordMatch(currentPassword))) {
             throw new ApiError(400, 'Current password is incorrect');
         }
         updates.password = newPassword;
