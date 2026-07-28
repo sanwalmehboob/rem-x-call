@@ -195,8 +195,9 @@ const Messages = () => {
         setMessagesByCompany((prev) => ({ ...prev, [companyId]: items }));
         try {
           await api.post('/messages/read', { companyId });
-        } catch {
-          /* ignore mark-read errors */
+        } catch (readError) {
+          // Non-fatal: the thread is displayed even if the read receipt fails.
+          console.error('Failed to mark messages as read:', readError);
         }
         window.dispatchEvent(new CustomEvent('remxcall:messages-changed'));
       } catch (error) {
@@ -218,7 +219,8 @@ const Messages = () => {
       }
       const { data } = await api.get('/messages/peer', { params });
       setPeerUser(data?.peer || null);
-    } catch {
+    } catch (error) {
+      console.error('Failed to load conversation peer:', error);
       setPeerUser(null);
     }
   }, [token, isAdmin, activeCompanyId]);
@@ -266,7 +268,7 @@ const Messages = () => {
           api
             .post('/messages/read', { companyId: message.companyId })
             .then(() => window.dispatchEvent(new CustomEvent('remxcall:messages-changed')))
-            .catch(() => {});
+            .catch((readError) => console.error('Failed to mark messages as read:', readError));
         }
       }
     };

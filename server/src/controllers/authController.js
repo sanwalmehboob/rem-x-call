@@ -6,6 +6,7 @@ const { User, Company, SubscriptionPlan } = require('../models');
 const userService = require('../services/userService');
 const tokenService = require('../services/tokenService');
 const passwordResetService = require('../services/passwordResetService');
+const logger = require('../utils/logger');
 
 const loadUserWithCompany = async (userId) => {
     return User.findByPk(userId, {
@@ -148,8 +149,8 @@ const uploadAvatar = catchAsync(async (req, res) => {
     if (!/^image\/(png|jpeg|jpg|webp)$/i.test(req.file.mimetype)) {
         try {
             fs.unlinkSync(req.file.path);
-        } catch {
-            /* ignore */
+        } catch (unlinkError) {
+            logger.warn(`Failed to remove rejected upload ${req.file.path}: ${unlinkError.message}`);
         }
         throw new ApiError(400, 'Only PNG, JPG, or WebP images are allowed');
     }

@@ -73,7 +73,12 @@ const socketAuth = async (socket, next) => {
         };
         return next();
     } catch (error) {
-        return next(new Error('Unauthorized'));
+        if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
+            return next(new Error('Unauthorized'));
+        }
+        // Anything else (e.g. database failure) is a server fault, not a bad token.
+        logger.error(`[Socket] Authentication failed unexpectedly: ${error.message}`, { stack: error.stack });
+        return next(new Error('Internal server error'));
     }
 };
 
@@ -85,11 +90,25 @@ const initializeSocket = (server) => {
     });
 
     ioInstance.use((socket, next) => {
-        socketAuth(socket, next);
+        socketAuth(socket, next).catch((error) => {
+            logger.error(`[Socket] Unhandled error in authentication middleware: ${error.message}`, {
+                stack: error.stack,
+            });
+            next(new Error('Internal server error'));
+        });
+    });
+
+    ioInstance.engine.on('connection_error', (error) => {
+        logger.warn(`[Socket] Connection error (${error.code}): ${error.message}`);
     });
 
     ioInstance.on('connection', (socket) => {
         logger.info(`User connected: ${socket.id}`);
+
+        socket.on('error', (error) => {
+            logger.error(`[Socket] Error on socket ${socket.id}: ${error.message}`, { stack: error.stack });
+        });
+
         const userId = socket.userId;
 
         if (userId) {
@@ -188,7 +207,10 @@ const initializeSocket = (server) => {
 };
 
 const emitToCompanyRoom = (companyId, eventName, payload) => {
-    if (!ioInstance) return;
+    if (!ioInstance) {
+        logger.warn(`[Socket] Cannot emit '${eventName}': socket server is not initialized.`);
+        return;
+    }
     ioInstance.to(getCompanyRoom(companyId)).emit(eventName, payload);
     ioInstance.to('admins').emit(eventName, payload);
 };

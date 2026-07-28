@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, User, Phone, Clock, Tag, Search } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { api } from '../../lib/api';
+import { getApiErrorMessage } from '../../lib/apiError';
 import PaginationFooter from '../../components/PaginationFooter';
 
 const PERIOD_MAP = { Monthly: '90d', Weekly: '30d', Daily: '30d' };
@@ -80,6 +81,7 @@ export default function AgentDashboardHome() {
   const [recentPagination, setRecentPagination] = useState({ page: 1, pageSize: recentPageSize, totalItems: 0, totalPages: 1 });
   const [loadingStats, setLoadingStats] = useState(true);
   const [loadingRecent, setLoadingRecent] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Fetch stats from dashboard API
   useEffect(() => {
@@ -89,9 +91,16 @@ export default function AgentDashboardHome() {
     (async () => {
       try {
         const { data } = await api.get('/dashboard/stats', { params: { period } });
-        if (!cancelled) setStats(data);
-      } catch {
-        if (!cancelled) setStats({ totalCalls: 0, totalCallsChange: 0, followUps: 0, followUpsChange: 0 });
+        if (!cancelled) {
+          setStats(data);
+          setLoadError('');
+        }
+      } catch (err) {
+        console.error('Failed to load dashboard stats:', err);
+        if (!cancelled) {
+          setStats({ totalCalls: 0, totalCallsChange: 0, followUps: 0, followUpsChange: 0 });
+          setLoadError(getApiErrorMessage(err));
+        }
       } finally {
         if (!cancelled) setLoadingStats(false);
       }
@@ -116,10 +125,12 @@ export default function AgentDashboardHome() {
           setRecentCalls(data?.recentCalls || []);
           setRecentPagination(data?.pagination || { page: recentPage, pageSize: recentPageSize, totalItems: 0, totalPages: 1 });
         }
-      } catch {
+      } catch (err) {
+        console.error('Failed to load recent calls:', err);
         if (!cancelled) {
           setRecentCalls([]);
           setRecentPagination({ page: 1, pageSize: recentPageSize, totalItems: 0, totalPages: 1 });
+          setLoadError(getApiErrorMessage(err));
         }
       } finally {
         if (!cancelled) setLoadingRecent(false);
@@ -173,6 +184,12 @@ export default function AgentDashboardHome() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-8 md:gap-10 animate-in fade-in duration-500">
       <h1 className="text-[28px] md:text-[32px] font-display font-[900] text-[#1a1a1a] tracking-tight">Dashboard</h1>
+
+      {loadError && (
+        <div className="rounded-[12px] bg-red-50 px-4 py-3 text-[13px] font-semibold text-red-700">
+          {loadError}
+        </div>
+      )}
 
       {/* Calls */}
       <section>

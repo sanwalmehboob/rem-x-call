@@ -18,8 +18,9 @@ export function useUnreadMessageCount(intervalMs = 25000) {
       const { data } = await api.get('/messages/unread-count');
       const n = Number(data?.count);
       setCount(Number.isFinite(n) && n > 0 ? Math.min(99, n) : 0);
-    } catch {
-      setCount(0);
+    } catch (err) {
+      // Keep the last known badge value rather than pretending everything is read.
+      console.error('Failed to load unread message count:', err);
     }
   }, [token]);
 

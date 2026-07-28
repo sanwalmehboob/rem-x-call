@@ -28,6 +28,13 @@ export const connectSocket = (token) => {
       transports: ['websocket'],
       auth: { token },
     });
+    // Without these, a rejected handshake or transport failure is invisible.
+    socketInstance.on('connect_error', (error) => {
+      console.error('Realtime connection failed:', error?.message || error);
+    });
+    socketInstance.on('error', (error) => {
+      console.error('Realtime socket error:', error?.message || error);
+    });
   } else {
     socketInstance.auth = { token };
     if (!socketInstance.connected) {

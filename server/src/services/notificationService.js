@@ -1,6 +1,7 @@
 const { FcmToken, Notification } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { sendPushNotification } = require('../utils/firebase');
+const logger = require('../utils/logger');
 
 /**
  * Registers an FCM device token for a user.
@@ -102,8 +103,8 @@ const getNotifications = async (userId, { filter = 'all', page = 1, pageSize = 2
             }
         }
     } catch (err) {
-        const logger = require('../utils/logger');
-        logger.error('[NotificationService] Error in JIT subscription check:', err);
+        // Best-effort reminder: never fail the notifications listing because of it.
+        logger.error(`[NotificationService] Error in JIT subscription check: ${err.message}`, { stack: err.stack });
     }
     const safePage = Math.max(Number(page) || 1, 1);
     const safePageSize = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
@@ -210,8 +211,7 @@ const createNotification = async ({ userId, title, body, type, dataPayload, send
                 ...dataPayload,
             },
         }).catch((err) => {
-            const logger = require('../utils/logger');
-            logger.error('[NotificationService] Error dispatching push:', err);
+            logger.error(`[NotificationService] Error dispatching push: ${err.message}`, { stack: err.stack });
         });
     }
 

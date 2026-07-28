@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { Search, Plus, MoreVertical, X, UploadCloud, ChevronDown } from 'lucide-react';
 import { api } from '../../lib/api';
+import { getApiErrorMessage } from '../../lib/apiError';
 import PaginationFooter from '../../components/PaginationFooter';
 
 const PRODUCT_NAMES = ['All products', 'Premium Headset', 'Desk Lamp', 'Air Purifier', 'Fitness Band'];
@@ -155,6 +156,7 @@ export default function AgentProductManagement() {
       showToast('Product added successfully', 'update');
     } catch (err) {
       console.error('Failed to undo product deletion:', err);
+      setError(getApiErrorMessage(err));
     }
   };
 
@@ -177,7 +179,7 @@ export default function AgentProductManagement() {
       setError(null);
     } catch (err) {
       console.error('Failed to load products:', err);
-      setError('Failed to fetch products');
+      setError(getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -246,7 +248,7 @@ export default function AgentProductManagement() {
       await loadProducts(editing ? currentPage : 1, search, category, status, productName);
     } catch (err) {
       console.error('Failed to save product:', err);
-      alert('Error saving product. Please try again.');
+      setError(getApiErrorMessage(err));
     }
   };
 
@@ -269,7 +271,7 @@ export default function AgentProductManagement() {
       await loadProducts(isLastItemOnPage ? currentPage - 1 : currentPage, search, category, status, productName);
     } catch (err) {
       console.error('Failed to delete product:', err);
-      alert('Error deleting product');
+      setError(getApiErrorMessage(err));
     }
   };
 
@@ -290,14 +292,22 @@ export default function AgentProductManagement() {
 
   const fileInputRef = useRef(null);
 
+  const readImageFile = (file) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setForm((f) => ({ ...f, image: reader.result }));
+    };
+    reader.onerror = () => {
+      console.error('Failed to read image file:', reader.error);
+      setError('The selected image could not be read. Please try another file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setForm((f) => ({ ...f, image: reader.result }));
-      };
-      reader.readAsDataURL(file);
+      readImageFile(file);
     }
   };
 
@@ -309,11 +319,7 @@ export default function AgentProductManagement() {
     e.preventDefault();
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setForm((f) => ({ ...f, image: reader.result }));
-      };
-      reader.readAsDataURL(file);
+      readImageFile(file);
     }
   };
 
@@ -499,6 +505,12 @@ export default function AgentProductManagement() {
           Add New Product
         </button>
       </div>
+
+      {error && (
+        <div className="mb-5 rounded-xl bg-red-50 px-4 py-3 text-[13px] font-semibold text-red-700">
+          {error}
+        </div>
+      )}
 
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-5 sm:mb-6 flex-wrap">
         <div className="grid w-full grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-center">
